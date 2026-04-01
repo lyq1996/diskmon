@@ -230,7 +230,7 @@ function showDetails(disk) {
     fetch('/api/smart/history?disk=' + encodeURIComponent(disk) + '&limit=200')
         .then(function(r) { return r.json(); })
         .then(function(d) {
-            _history = d.records || [];
+            _history = (d.data && d.data.records) || [];
             updateHistoryNav();
             if (_history.length > 0) {
                 loadRecord(_history[0].id);
@@ -500,7 +500,7 @@ function showTrend(path) {
     fetch('/api/smart/trend?disk=' + encodeURIComponent(_disk) +
           '&path=' + encodeURIComponent(path) + '&limit=200')
         .then(function(r) { return r.json(); })
-        .then(function(d) { renderTrend(tDiv, path, d.points || []); })
+        .then(function(d) { renderTrend(tDiv, path, (d.data && d.data.points) || []); })
         .catch(function() {
             tDiv.innerHTML = '<div class="err-msg">Failed to load trend data.</div>';
         });

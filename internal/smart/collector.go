@@ -27,6 +27,8 @@ type Collector struct {
 	// to avoid spamming the webhook on every collection cycle.
 	lastNotifiedMu sync.Mutex
 	lastNotified   map[string]time.Time
+	maxParallel    int
+	singleTimeout  time.Duration
 }
 
 func NewCollector(cfg *config.Config, database *db.DB, notifier notify.Notifier) *Collector {
@@ -40,6 +42,8 @@ func NewCollector(cfg *config.Config, database *db.DB, notifier notify.Notifier)
 		collectCh:    make(chan struct{}, 1),
 		reconfigCh:   make(chan struct{}, 1),
 		lastNotified: make(map[string]time.Time),
+		maxParallel:  4,
+		singleTimeout: 30 * time.Second,
 	}
 }
 
@@ -101,16 +105,26 @@ func (c *Collector) CollectDiskAsync(entry config.DiskEntry) {
 
 func (c *Collector) collect() {
 	disks := c.cfg.GetDiskEntries()
+	sem := make(chan struct{}, c.maxParallel)
+	var wg sync.WaitGroup
 	for _, entry := range disks {
 		select {
 		case <-c.ctx.Done():
+			wg.Wait()
 			return
 		default:
 		}
-		if err := c.collectDisk(entry); err != nil {
-			log.Printf("failed to collect SMART data for %s: %v", entry.Path, err)
-		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(e config.DiskEntry) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := c.collectDisk(e); err != nil {
+				log.Printf("failed to collect SMART data for %s: %v", e.Path, err)
+			}
+		}(entry)
 	}
+	wg.Wait()
 }
 
 func (c *Collector) collectDisk(entry config.DiskEntry) error {
@@ -119,7 +133,9 @@ func (c *Collector) collectDisk(entry config.DiskEntry) error {
 		args = append(args, "-d", entry.Type)
 	}
 	args = append(args, "-a", "-j", entry.Path)
-	out, err := exec.CommandContext(c.ctx, "smartctl", args...).Output()
+	cmdCtx, cancel := context.WithTimeout(c.ctx, c.singleTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(cmdCtx, "smartctl", args...).Output()
 	if err != nil {
 		if len(out) == 0 {
 			return err
@@ -169,4 +185,3 @@ func (c *Collector) checkAndNotify(disk string, rawJSON []byte) {
 	log.Printf("SMART FAILED for %s – sending notification", disk)
 	go c.notifier.NotifyFailed(disk)
 }
-

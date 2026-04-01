@@ -162,6 +162,10 @@ func (d *DB) Close() error {
 	return d.conn.Close()
 }
 
+func (d *DB) Ping() error {
+	return d.conn.Ping()
+}
+
 // PruneOldRecords deletes records for a disk beyond the newest `keep` records.
 // To avoid deleting one row per insert, pruning is amortised: it only runs
 // when the record count exceeds keep + batch (batch = max(20, keep/10)), and
@@ -197,4 +201,3 @@ func (d *DB) PruneOldRecords(disk string, keep int) error {
 	}
 	return tx.Commit()
 }
-
