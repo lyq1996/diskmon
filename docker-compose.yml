@@ -1,13 +1,15 @@
-version: '3.8'
 services:
   diskmon:
     build: .
     ports:
-      - "8080:8080"
+      - "18080:8080"
+    cap_add:
+      - SYS_RAWIO
     volumes:
+      - /run/udev:/run/udev:ro
       - ./config.yaml:/app/config.yaml
       - diskmon_data:/app/data
-    privileged: true
-    restart: unless-stopped
+    devices:
+      #- "/dev/sdb"
 volumes:
   diskmon_data:
