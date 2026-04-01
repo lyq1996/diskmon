@@ -4,7 +4,6 @@ import (
 	"context"
 	"log"
 	"os/exec"
-	"strings"
 	"sync"
 	"time"
 
@@ -67,63 +66,33 @@ func (c *Collector) CollectNow() {
 }
 
 func (c *Collector) collect() {
-	var disks []string
-	if c.cfg.GetMode() == "manual" {
-		disks = c.cfg.GetDisks()
-	} else {
-		available, err := GetAvailableDisks()
-		if err != nil {
-			log.Printf("failed to list block devices: %v", err)
-			return
-		}
-		exclude := c.cfg.GetExclude()
-		excludeSet := make(map[string]struct{}, len(exclude))
-		for _, e := range exclude {
-			excludeSet[e] = struct{}{}
-		}
-		for _, d := range available {
-			if _, skip := excludeSet[d]; !skip {
-				disks = append(disks, d)
-			}
-		}
-	}
-
-	for _, disk := range disks {
+	disks := c.cfg.GetDiskEntries()
+	for _, entry := range disks {
 		select {
 		case <-c.ctx.Done():
 			return
 		default:
 		}
-		if err := c.collectDisk(disk); err != nil {
-			log.Printf("failed to collect SMART data for %s: %v", disk, err)
+		if err := c.collectDisk(entry); err != nil {
+			log.Printf("failed to collect SMART data for %s: %v", entry.Path, err)
 		}
 	}
 }
 
-func (c *Collector) collectDisk(disk string) error {
-	out, err := exec.CommandContext(c.ctx, "smartctl", "-a", "-j", disk).Output()
+func (c *Collector) collectDisk(entry config.DiskEntry) error {
+	args := []string{}
+	if entry.Type != "" {
+		args = append(args, "-d", entry.Type)
+	}
+	args = append(args, "-a", "-j", entry.Path)
+	out, err := exec.CommandContext(c.ctx, "smartctl", args...).Output()
 	if err != nil {
 		if len(out) == 0 {
 			return err
 		}
 		// smartctl uses non-zero exit codes to signal warnings (e.g. prefail attributes);
 		// if we still got JSON output, store it and log the condition.
-		log.Printf("smartctl exited with error for %s (output still stored): %v", disk, err)
+		log.Printf("smartctl exited with error for %s (output still stored): %v", entry.Path, err)
 	}
-	return c.db.InsertSmartRecord(disk, string(out))
-}
-
-func GetAvailableDisks() ([]string, error) {
-	out, err := exec.Command("lsblk", "-dpno", "NAME").Output()
-	if err != nil {
-		return nil, err
-	}
-	var disks []string
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			disks = append(disks, line)
-		}
-	}
-	return disks, nil
+	return c.db.InsertSmartRecord(entry.Path, string(out))
 }

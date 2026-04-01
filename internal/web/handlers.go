@@ -126,37 +126,18 @@ func (h *handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var disks []string
-	if h.cfg.GetMode() == "manual" {
-		disks = h.cfg.GetDisks()
-	} else {
-		available, err := smart.GetAvailableDisks()
-		if err != nil {
-			log.Printf("failed to list disks: %v", err)
-		} else {
-			exclude := h.cfg.GetExclude()
-			excludeSet := make(map[string]struct{})
-			for _, e := range exclude {
-				excludeSet[e] = struct{}{}
-			}
-			for _, d := range available {
-				if _, skip := excludeSet[d]; !skip {
-					disks = append(disks, d)
-				}
-			}
-		}
-	}
+	entries := h.cfg.GetDiskEntries()
 
 	var diskInfos []diskInfo
-	for _, disk := range disks {
-		record, err := h.db.GetLatestSmartRecord(disk)
+	for _, entry := range entries {
+		record, err := h.db.GetLatestSmartRecord(entry.Path)
 		if err != nil {
-			log.Printf("failed to get SMART record for %s: %v", disk, err)
-			diskInfos = append(diskInfos, diskInfo{Disk: disk})
+			log.Printf("failed to get SMART record for %s: %v", entry.Path, err)
+			diskInfos = append(diskInfos, diskInfo{Disk: entry.Path})
 			continue
 		}
 		if record == nil {
-			diskInfos = append(diskInfos, diskInfo{Disk: disk})
+			diskInfos = append(diskInfos, diskInfo{Disk: entry.Path})
 			continue
 		}
 		diskInfos = append(diskInfos, parseSMARTData(record))
@@ -181,9 +162,7 @@ func (h *handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := t.Execute(w, map[string]interface{}{
-		"Mode":     h.cfg.GetMode(),
-		"Disks":    h.cfg.GetDisks(),
-		"Exclude":  h.cfg.GetExclude(),
+		"Disks":    h.cfg.GetDiskEntries(),
 		"Interval": h.cfg.GetInterval(),
 	}); err != nil {
 		log.Printf("template execute error: %v", err)
@@ -191,10 +170,8 @@ func (h *handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 type settingsRequest struct {
-	Mode     string   `json:"mode"`
-	Disks    []string `json:"disks"`
-	Exclude  []string `json:"exclude"`
-	Interval int      `json:"interval"`
+	Disks    []config.DiskEntry `json:"disks"`
+	Interval int                `json:"interval"`
 }
 
 func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
@@ -207,14 +184,8 @@ func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
 		return
 	}
-	if req.Mode == "auto" || req.Mode == "manual" {
-		h.cfg.SetMode(req.Mode)
-	}
 	if req.Disks != nil {
-		h.cfg.SetDisks(req.Disks)
-	}
-	if req.Exclude != nil {
-		h.cfg.SetExclude(req.Exclude)
+		h.cfg.SetDiskEntries(req.Disks)
 	}
 	if req.Interval > 0 {
 		h.cfg.SetInterval(req.Interval)
@@ -226,15 +197,6 @@ func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
-}
-
-func (h *handler) handleAPIAvailableDisks(w http.ResponseWriter, r *http.Request) {
-	disks, err := smart.GetAvailableDisks()
-	if err != nil {
-		disks = []string{}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(disks)
 }
 
 func (h *handler) handleAPISmart(w http.ResponseWriter, r *http.Request) {

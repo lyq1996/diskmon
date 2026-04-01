@@ -1,9 +1,9 @@
 port: 8080
 interval: 3600
-mode: auto
-disks: []
-exclude: []
-db_path: diskmon.db
+disks:
+  - path: /dev/sdb
+    type: sat
+db_path: data/diskmon.db
 auth:
   username: admin
-  password_hash: "$2a$10$..."
+  password_hash: "$2a$10$UHjsPkpWoqwd2QrFBbwOueEcdGDFFULehn6B2G.9gVrjijku2KPo."

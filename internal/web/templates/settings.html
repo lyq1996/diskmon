@@ -20,11 +20,10 @@
         label { display: block; font-size: .88rem; font-weight: 600; color: #444; margin-bottom: 6px; }
         input[type=number], input[type=text] { padding: 9px 11px; border: 1px solid #ddd; border-radius: 5px; font-size: .95rem; outline: none; transition: border-color .2s; }
         input:focus { border-color: #4f8ef7; }
-        .radio-group { display: flex; gap: 20px; }
-        .radio-group label { font-weight: 400; display: flex; align-items: center; gap: 6px; cursor: pointer; }
-        .disk-list { display: flex; flex-direction: column; gap: 8px; }
-        .disk-item { display: flex; gap: 8px; align-items: center; }
-        .disk-item input { flex: 1; }
+        table { width: 100%; border-collapse: collapse; }
+        th { text-align: left; font-size: .82rem; font-weight: 600; color: #888; padding: 6px 8px; border-bottom: 1px solid #eee; }
+        td { padding: 6px 8px; }
+        td input[type=text] { width: 100%; }
         .btn { padding: 8px 18px; border-radius: 5px; border: none; cursor: pointer; font-size: .88rem; font-weight: 600; transition: background .2s; }
         .btn-primary { background: #4f8ef7; color: #fff; }
         .btn-primary:hover { background: #3a7ae0; }
@@ -33,9 +32,6 @@
         .btn-secondary { background: #e9ecef; color: #333; }
         .btn-secondary:hover { background: #dee2e6; }
         .btn-sm { padding: 5px 10px; font-size: .8rem; }
-        .available-disks { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-        .disk-chip { background: #e8f0fe; color: #1a73e8; padding: 4px 10px; border-radius: 20px; font-size: .82rem; cursor: pointer; border: 1px solid #c5d8fd; transition: background .15s; }
-        .disk-chip:hover { background: #c5d8fd; }
         #save-status { font-size: .85rem; margin-left: 12px; }
     </style>
 </head>
@@ -50,39 +46,26 @@
 </nav>
 <div class="container">
     <div class="card">
-        <h3>Monitoring Mode</h3>
-        <div class="form-group">
-            <div class="radio-group">
-                <label><input type="radio" name="mode" value="auto" {{if eq .Mode "auto"}}checked{{end}}> Auto (discover all disks)</label>
-                <label><input type="radio" name="mode" value="manual" {{if eq .Mode "manual"}}checked{{end}}> Manual (specify disks)</label>
-            </div>
-        </div>
-    </div>
-
-    <div class="card" id="manual-section" {{if ne .Mode "manual"}}style="display:none"{{end}}>
-        <h3>Manual Disk List</h3>
-        <div class="disk-list" id="manual-disks">
-            {{range .Disks}}
-            <div class="disk-item">
-                <input type="text" value="{{.}}" placeholder="/dev/sda">
-                <button class="btn btn-danger btn-sm" onclick="removeDisk(this)">Remove</button>
-            </div>
-            {{end}}
-        </div>
-        <button class="btn btn-secondary btn-sm" style="margin-top:10px" onclick="addDisk('manual-disks')">+ Add Disk</button>
-    </div>
-
-    <div class="card" id="auto-section" {{if ne .Mode "auto"}}style="display:none"{{end}}>
-        <h3>Exclude Disks (Auto Mode)</h3>
-        <div class="disk-list" id="exclude-disks">
-            {{range .Exclude}}
-            <div class="disk-item">
-                <input type="text" value="{{.}}" placeholder="/dev/sda">
-                <button class="btn btn-danger btn-sm" onclick="removeDisk(this)">Remove</button>
-            </div>
-            {{end}}
-        </div>
-        <button class="btn btn-secondary btn-sm" style="margin-top:10px" onclick="addDisk('exclude-disks')">+ Add Exclusion</button>
+        <h3>Monitored Devices</h3>
+        <table id="disk-table">
+            <thead>
+                <tr>
+                    <th>Device Path</th>
+                    <th>Type (<code>-d</code> flag)</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                {{range .Disks}}
+                <tr>
+                    <td><input type="text" class="disk-path" value="{{.Path}}" placeholder="/dev/sda"></td>
+                    <td><input type="text" class="disk-type" value="{{.Type}}" placeholder="sat / nvme / scsi"></td>
+                    <td><button class="btn btn-danger btn-sm" onclick="removeRow(this)">Remove</button></td>
+                </tr>
+                {{end}}
+            </tbody>
+        </table>
+        <button class="btn btn-secondary btn-sm" style="margin-top:10px" onclick="addRow()">+ Add Device</button>
     </div>
 
     <div class="card">
@@ -93,50 +76,39 @@
         </div>
     </div>
 
-    <div class="card">
-        <h3>Available System Disks</h3>
-        <p style="font-size:.85rem;color:#666;margin-bottom:8px">Click a disk to add it to the manual list or exclusion list.</p>
-        <div class="available-disks" id="available-disks">
-            <span style="color:#aaa;font-size:.85rem">Loading...</span>
-        </div>
-    </div>
-
     <div style="margin-bottom:24px">
         <button class="btn btn-primary" onclick="saveSettings()">Save Settings</button>
         <span id="save-status"></span>
     </div>
 </div>
 <script>
-function addDisk(listId) {
-    var list = document.getElementById(listId);
-    var item = document.createElement('div');
-    item.className = 'disk-item';
-    item.innerHTML = '<input type="text" placeholder="/dev/sda"><button class="btn btn-danger btn-sm" onclick="removeDisk(this)">Remove</button>';
-    list.appendChild(item);
+function addRow() {
+    var tbody = document.querySelector('#disk-table tbody');
+    var tr = document.createElement('tr');
+    tr.innerHTML = '<td><input type="text" class="disk-path" placeholder="/dev/sda"></td>' +
+                   '<td><input type="text" class="disk-type" placeholder="sat / nvme / scsi"></td>' +
+                   '<td><button class="btn btn-danger btn-sm" onclick="removeRow(this)">Remove</button></td>';
+    tbody.appendChild(tr);
 }
-function removeDisk(btn) {
-    btn.parentElement.remove();
+function removeRow(btn) {
+    btn.closest('tr').remove();
 }
-function getListValues(listId) {
-    return Array.from(document.querySelectorAll('#' + listId + ' input')).map(function(i) { return i.value.trim(); }).filter(function(v) { return v; });
-}
-document.querySelectorAll('input[name=mode]').forEach(function(r) {
-    r.addEventListener('change', function() {
-        var isManual = r.value === 'manual';
-        document.getElementById('manual-section').style.display = isManual ? '' : 'none';
-        document.getElementById('auto-section').style.display = isManual ? 'none' : '';
-    });
-});
 function saveSettings() {
-    var mode = document.querySelector('input[name=mode]:checked').value;
-    var disks = getListValues('manual-disks');
-    var exclude = getListValues('exclude-disks');
+    var rows = document.querySelectorAll('#disk-table tbody tr');
+    var disks = [];
+    rows.forEach(function(tr) {
+        var path = tr.querySelector('.disk-path').value.trim();
+        var type = tr.querySelector('.disk-type').value.trim();
+        if (path) {
+            disks.push({ path: path, type: type });
+        }
+    });
     var interval = parseInt(document.getElementById('interval').value) || 3600;
     var status = document.getElementById('save-status');
     fetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: mode, disks: disks, exclude: exclude, interval: interval })
+        body: JSON.stringify({ disks: disks, interval: interval })
     }).then(function(r) { return r.json(); }).then(function() {
         status.style.color = '#27ae60';
         status.textContent = 'Saved!';
@@ -146,31 +118,6 @@ function saveSettings() {
         status.textContent = 'Error saving!';
     });
 }
-fetch('/api/disks/available').then(function(r) { return r.json(); }).then(function(disks) {
-    var container = document.getElementById('available-disks');
-    container.innerHTML = '';
-    if (!disks || disks.length === 0) {
-        container.innerHTML = '<span style="color:#aaa;font-size:.85rem">No block devices found</span>';
-        return;
-    }
-    disks.forEach(function(disk) {
-        var chip = document.createElement('span');
-        chip.className = 'disk-chip';
-        chip.textContent = disk;
-        chip.onclick = function() {
-            var mode = document.querySelector('input[name=mode]:checked').value;
-            var listId = mode === 'manual' ? 'manual-disks' : 'exclude-disks';
-            var list = document.getElementById(listId);
-            var item = document.createElement('div');
-            item.className = 'disk-item';
-            item.innerHTML = '<input type="text" value="' + disk + '"><button class="btn btn-danger btn-sm" onclick="removeDisk(this)">Remove</button>';
-            list.appendChild(item);
-        };
-        container.appendChild(chip);
-    });
-}).catch(function() {
-    document.getElementById('available-disks').innerHTML = '<span style="color:#aaa;font-size:.85rem">Could not load disks</span>';
-});
 </script>
 </body>
 </html>

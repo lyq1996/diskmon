@@ -23,7 +23,6 @@ func NewServer(cfg *config.Config, cfgPath string, database *db.DB, collector *s
 	mux.HandleFunc("/", requireAuth(h.handleDashboard))
 	mux.HandleFunc("/settings", requireAuth(h.handleSettings))
 	mux.HandleFunc("/api/settings", requireAuth(h.handleAPISettings))
-	mux.HandleFunc("/api/disks/available", requireAuth(h.handleAPIAvailableDisks))
 	mux.HandleFunc("/api/smart/", requireAuth(h.handleAPISmart))
 	mux.HandleFunc("/api/collect", requireAuth(h.handleAPICollect))
 
