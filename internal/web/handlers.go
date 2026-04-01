@@ -164,6 +164,8 @@ func (h *handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if err := t.Execute(w, map[string]interface{}{
 		"Disks":    h.cfg.GetDiskEntries(),
 		"Interval": h.cfg.GetInterval(),
+		"Port":     h.cfg.GetPort(),
+		"Username": h.cfg.GetAuth().Username,
 	}); err != nil {
 		log.Printf("template execute error: %v", err)
 	}
@@ -172,6 +174,7 @@ func (h *handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 type settingsRequest struct {
 	Disks    []config.DiskEntry `json:"disks"`
 	Interval int                `json:"interval"`
+	Port     int                `json:"port"`
 }
 
 func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
@@ -189,6 +192,9 @@ func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Interval > 0 {
 		h.cfg.SetInterval(req.Interval)
+	}
+	if req.Port > 0 && req.Port <= 65535 {
+		h.cfg.SetPort(req.Port)
 	}
 	if err := h.cfg.Save(); err != nil {
 		log.Printf("failed to save config: %v", err)
@@ -226,4 +232,51 @@ func (h *handler) handleAPICollect(w http.ResponseWriter, r *http.Request) {
 	h.collector.CollectNow()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "collecting"})
+}
+
+type accountRequest struct {
+	Username        string `json:"username"`
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+func (h *handler) handleAPIAccount(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req accountRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON", http.StatusBadRequest)
+		return
+	}
+
+	auth := h.cfg.GetAuth()
+	if bcrypt.CompareHashAndPassword([]byte(auth.PasswordHash), []byte(req.CurrentPassword)) != nil {
+		http.Error(w, "current password is incorrect", http.StatusUnauthorized)
+		return
+	}
+
+	newAuth := auth
+	if req.Username != "" {
+		newAuth.Username = req.Username
+	}
+	if req.NewPassword != "" {
+		hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+		if err != nil {
+			log.Printf("failed to hash password: %v", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		newAuth.PasswordHash = string(hash)
+	}
+
+	h.cfg.SetAuth(newAuth)
+	if err := h.cfg.Save(); err != nil {
+		log.Printf("failed to save config: %v", err)
+		http.Error(w, "failed to save config", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 }

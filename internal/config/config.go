@@ -103,3 +103,9 @@ func (c *Config) GetPort() int {
 	defer c.mu.RUnlock()
 	return c.Port
 }
+
+func (c *Config) SetPort(port int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Port = port
+}
