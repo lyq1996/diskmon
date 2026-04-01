@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -279,4 +280,151 @@ func (h *handler) handleAPIAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+}
+
+// handleAPISmartHistory returns the list of record metadata (id + collected_at)
+// for a disk, newest first.  Query params: disk, limit (default 100).
+func (h *handler) handleAPISmartHistory(w http.ResponseWriter, r *http.Request) {
+	disk := r.URL.Query().Get("disk")
+	if disk == "" {
+		http.Error(w, "disk parameter required", http.StatusBadRequest)
+		return
+	}
+	limit := 100
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if n, err := strconv.Atoi(l); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	records, err := h.db.GetSmartRecords(disk, limit)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	type recordMeta struct {
+		ID          int64  `json:"id"`
+		CollectedAt string `json:"collected_at"`
+	}
+	metas := make([]recordMeta, 0, len(records))
+	for _, rec := range records {
+		metas = append(metas, recordMeta{
+			ID:          rec.ID,
+			CollectedAt: rec.CollectedAt.Format(time.RFC3339),
+		})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{"records": metas})
+}
+
+// handleAPISmartRecord returns the full raw JSON for a single record by id.
+// Query param: id.
+func (h *handler) handleAPISmartRecord(w http.ResponseWriter, r *http.Request) {
+	idStr := r.URL.Query().Get("id")
+	if idStr == "" {
+		http.Error(w, "id parameter required", http.StatusBadRequest)
+		return
+	}
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	record, err := h.db.GetSmartRecordByID(id)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	if record == nil {
+		http.Error(w, "record not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write([]byte(record.RawJSON))
+}
+
+// extractValueByPath traverses a decoded JSON value using a dot-separated path.
+// Array indices are expressed as numeric segments, e.g. "ata_smart_attributes.table.0.raw.value".
+func extractValueByPath(data interface{}, path string) (interface{}, bool) {
+	if path == "" {
+		return data, true
+	}
+	dotIdx := strings.Index(path, ".")
+	var key, rest string
+	if dotIdx < 0 {
+		key = path
+	} else {
+		key = path[:dotIdx]
+		rest = path[dotIdx+1:]
+	}
+	switch v := data.(type) {
+	case map[string]interface{}:
+		val, ok := v[key]
+		if !ok {
+			return nil, false
+		}
+		if rest == "" {
+			return val, true
+		}
+		return extractValueByPath(val, rest)
+	case []interface{}:
+		idx, err := strconv.Atoi(key)
+		if err != nil || idx < 0 || idx >= len(v) {
+			return nil, false
+		}
+		if rest == "" {
+			return v[idx], true
+		}
+		return extractValueByPath(v[idx], rest)
+	}
+	return nil, false
+}
+
+// handleAPISmartTrend returns chronological time-series values for a specific
+// JSON path across all history records of a disk.
+// Query params: disk, path (dot-separated), limit (default 100).
+func (h *handler) handleAPISmartTrend(w http.ResponseWriter, r *http.Request) {
+	disk := r.URL.Query().Get("disk")
+	path := r.URL.Query().Get("path")
+	if disk == "" || path == "" {
+		http.Error(w, "disk and path parameters required", http.StatusBadRequest)
+		return
+	}
+	limit := 100
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if n, err := strconv.Atoi(l); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	records, err := h.db.GetSmartRecords(disk, limit)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	type trendPoint struct {
+		CollectedAt string  `json:"collected_at"`
+		Value       float64 `json:"value"`
+	}
+	points := make([]trendPoint, 0)
+	// records are newest-first; reverse to chronological order for chart
+	for i := len(records) - 1; i >= 0; i-- {
+		rec := records[i]
+		var parsed interface{}
+		if err := json.Unmarshal([]byte(rec.RawJSON), &parsed); err != nil {
+			continue
+		}
+		val, ok := extractValueByPath(parsed, path)
+		if !ok {
+			continue
+		}
+		fval, ok := val.(float64)
+		if !ok {
+			continue
+		}
+		points = append(points, trendPoint{
+			CollectedAt: rec.CollectedAt.Format(time.RFC3339),
+			Value:       fval,
+		})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{"points": points})
 }

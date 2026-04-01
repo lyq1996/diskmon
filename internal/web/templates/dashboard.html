@@ -5,32 +5,98 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DiskMon - Dashboard</title>
     <style>
+        /* === Reset & Base === */
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f0f2f5; }
+        /* === Header / Nav === */
         header { background: #1a1a2e; color: #fff; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; height: 56px; }
         header h1 { font-size: 1.3rem; }
         header a { color: #aac4ff; text-decoration: none; font-size: .9rem; }
-        nav { background: #fff; border-bottom: 1px solid #e0e0e0; padding: 0 24px; display: flex; gap: 0; }
+        nav { background: #fff; border-bottom: 1px solid #e0e0e0; padding: 0 24px; display: flex; }
         nav a { display: inline-block; padding: 14px 20px; text-decoration: none; color: #555; font-size: .9rem; border-bottom: 3px solid transparent; transition: all .2s; }
         nav a.active, nav a:hover { color: #4f8ef7; border-bottom-color: #4f8ef7; }
+        /* === Container / Toolbar === */
         .container { max-width: 1200px; margin: 24px auto; padding: 0 24px; }
         .toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
         .toolbar h2 { font-size: 1.1rem; color: #333; }
+        /* === Buttons === */
         .btn { padding: 8px 18px; border-radius: 5px; border: none; cursor: pointer; font-size: .88rem; font-weight: 600; transition: background .2s; }
         .btn-primary { background: #4f8ef7; color: #fff; }
         .btn-primary:hover { background: #3a7ae0; }
         .btn-sm { padding: 5px 12px; font-size: .8rem; }
-        table { width: 100%; background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.08); border-collapse: collapse; overflow: hidden; }
-        th { background: #f8f9fa; padding: 12px 16px; text-align: left; font-size: .82rem; color: #666; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid #e9ecef; }
-        td { padding: 13px 16px; font-size: .9rem; color: #333; border-bottom: 1px solid #f0f0f0; }
-        tr:last-child td { border-bottom: none; }
-        tr:hover td { background: #f8fbff; }
+        /* === Disk Table === */
+        .disk-table { width: 100%; background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.08); border-collapse: collapse; overflow: hidden; }
+        .disk-table th { background: #f8f9fa; padding: 12px 16px; text-align: left; font-size: .82rem; color: #666; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid #e9ecef; }
+        .disk-table td { padding: 13px 16px; font-size: .9rem; color: #333; border-bottom: 1px solid #f0f0f0; }
+        .disk-table tr:last-child td { border-bottom: none; }
+        .disk-table tr:hover td { background: #f8fbff; }
         .badge { display: inline-block; padding: 3px 8px; border-radius: 4px; font-size: .78rem; font-weight: 600; }
         .badge-good { background: #d4edda; color: #155724; }
         .badge-warn { background: #fff3cd; color: #856404; }
         .badge-unknown { background: #e9ecef; color: #555; }
         .empty { text-align: center; padding: 48px 0; color: #999; }
         #status-msg { font-size: .85rem; color: #4f8ef7; margin-left: 10px; display: none; }
+        /* === Details Modal === */
+        .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px; }
+        .modal-panel { background: #fff; border-radius: 12px; width: 100%; max-width: 1000px; max-height: 92vh; display: flex; flex-direction: column; box-shadow: 0 8px 40px rgba(0,0,0,.3); overflow: hidden; }
+        /* === Modal Header === */
+        .modal-header { background: #1a1a2e; color: #fff; padding: 13px 18px; display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+        .modal-header-title { flex: 1; font-size: .95rem; font-weight: 600; }
+        .modal-header-disk { background: rgba(255,255,255,.18); padding: 2px 8px; border-radius: 4px; font-family: monospace; font-size: .85rem; }
+        .modal-btn { background: rgba(255,255,255,.15); color: #fff; border: none; border-radius: 5px; padding: 5px 10px; cursor: pointer; font-size: .82rem; font-weight: 600; }
+        .modal-btn:hover { background: rgba(255,255,255,.28); }
+        .modal-btn-close { font-size: 1rem; line-height: 1; padding: 5px 9px; }
+        /* === History Nav === */
+        .history-nav { background: #f8f9fa; border-bottom: 1px solid #e9ecef; padding: 8px 16px; display: flex; align-items: center; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
+        .history-nav select { flex: 1; min-width: 200px; max-width: 400px; padding: 5px 8px; border: 1px solid #ddd; border-radius: 5px; font-size: .82rem; background: #fff; }
+        .hist-btn { padding: 5px 11px; background: #e9ecef; border: none; border-radius: 5px; cursor: pointer; font-size: .82rem; color: #333; font-weight: 600; }
+        .hist-btn:disabled { opacity: .35; cursor: default; }
+        .hist-btn:not(:disabled):hover { background: #dee2e6; }
+        .history-count { font-size: .78rem; color: #888; white-space: nowrap; margin-left: 4px; }
+        /* === Modal Body === */
+        .modal-body { flex: 1; overflow-y: auto; padding: 14px 16px 24px; background: #f0f2f5; }
+        /* === Trend Panel === */
+        .trend-panel { background: #fff; border: 2px solid #4f8ef7; border-radius: 8px; margin-bottom: 12px; overflow: hidden; }
+        .trend-panel-header { background: #eef3ff; padding: 8px 14px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #d5e5ff; }
+        .trend-title { font-size: .85rem; font-weight: 600; color: #1a4fa8; }
+        .trend-title code { background: rgba(79,142,247,.14); padding: 2px 6px; border-radius: 3px; font-size: .78rem; }
+        .trend-close-btn { background: none; border: none; color: #888; cursor: pointer; font-size: 1rem; padding: 0 4px; line-height: 1; }
+        .trend-close-btn:hover { color: #333; }
+        .trend-canvas-wrap { padding: 4px 0 0; background: #fff; }
+        /* === Detail Sections === */
+        .detail-section { background: #fff; border: 1px solid #e4e7ec; border-radius: 7px; margin-bottom: 6px; overflow: hidden; }
+        .detail-section-header { padding: 9px 14px; font-size: .88rem; font-weight: 600; cursor: pointer; user-select: none; color: #222; display: flex; align-items: center; gap: 7px; }
+        .detail-section-header:hover { background: #f8f9fa; }
+        .detail-section-header.is-open { border-bottom: 1px solid #e9ecef; }
+        .detail-section-arrow { font-size: .7rem; color: #999; width: 10px; flex-shrink: 0; transition: transform .15s; }
+        .detail-section-body { padding: 0; }
+        /* === KV Table === */
+        .kv-table { width: 100%; border-collapse: collapse; }
+        .kv-table td { padding: 7px 14px; font-size: .84rem; border-bottom: 1px solid #f5f5f5; vertical-align: top; line-height: 1.5; }
+        .kv-table tr:last-child td { border-bottom: none; }
+        .kv-key { color: #666; font-weight: 500; white-space: nowrap; width: 200px; font-size: .8rem; }
+        .kv-val { color: #222; }
+        /* === Array Table === */
+        .table-wrap { overflow-x: auto; }
+        .arr-table { width: 100%; border-collapse: collapse; }
+        .arr-table th { background: #f8f9fa; padding: 6px 10px; text-align: left; font-weight: 600; color: #555; border-bottom: 2px solid #e9ecef; white-space: nowrap; font-size: .76rem; text-transform: uppercase; letter-spacing: .04em; }
+        .arr-table td { padding: 5px 10px; border-bottom: 1px solid #f5f5f5; vertical-align: top; font-size: .81rem; }
+        .arr-table tr:last-child td { border-bottom: none; }
+        .arr-table tr:hover td { background: #fafbff; }
+        /* === Value Styles === */
+        .val-null { color: #bbb; }
+        .val-str { color: #333; word-break: break-all; }
+        .bool-true  { color: #155724; background: #d4edda; padding: 1px 5px; border-radius: 3px; font-size: .74rem; font-weight: 700; }
+        .bool-false { color: #721c24; background: #f8d7da; padding: 1px 5px; border-radius: 3px; font-size: .74rem; font-weight: 700; }
+        .compact-obj { font-size: .77rem; color: #444; line-height: 1.7; }
+        .compact-obj .co-key { color: #888; }
+        /* === Trend Button === */
+        .btn-trend { background: none; border: none; cursor: pointer; font-size: .75rem; padding: 0 2px; opacity: .45; transition: opacity .15s; vertical-align: middle; line-height: 1; }
+        .btn-trend:hover { opacity: 1; }
+        /* === Misc === */
+        .loading { padding: 48px; text-align: center; color: #999; font-size: .9rem; }
+        .err-msg { padding: 24px; text-align: center; color: #e74c3c; font-size: .9rem; }
+        .raw-pre { padding: 16px; background: #f8f9fa; font-family: 'Menlo', 'Monaco', monospace; font-size: .77rem; white-space: pre-wrap; word-break: break-all; line-height: 1.55; color: #333; }
     </style>
 </head>
 <body>
@@ -51,7 +117,7 @@
         </div>
     </div>
     {{if .Disks}}
-    <table>
+    <table class="disk-table">
         <thead>
             <tr>
                 <th>Disk</th>
@@ -89,7 +155,32 @@
     </div>
     {{end}}
 </div>
+
+<!-- ======== Details Modal ======== -->
+<div id="details-modal" class="modal-overlay" style="display:none" onclick="overlayClick(event)">
+    <div class="modal-panel">
+        <div class="modal-header">
+            <span class="modal-header-title">Details: <span id="modal-disk-name" class="modal-header-disk"></span></span>
+            <button class="modal-btn" onclick="toggleRawView()" id="btn-raw-toggle">Raw JSON</button>
+            <button class="modal-btn modal-btn-close" onclick="closeDetails()">&#x2715;</button>
+        </div>
+        <div class="history-nav">
+            <button class="hist-btn" id="hist-prev" onclick="navHistory(-1)" disabled>&#x276E; Prev</button>
+            <select id="hist-select" onchange="selectHistory()"></select>
+            <button class="hist-btn" id="hist-next" onclick="navHistory(1)" disabled>Next &#x276F;</button>
+            <span class="history-count" id="hist-count"></span>
+        </div>
+        <div class="modal-body" id="modal-body">
+            <div id="details-trend" style="display:none"></div>
+            <div id="details-content"><div class="loading">Loading&#x2026;</div></div>
+        </div>
+    </div>
+</div>
+
 <script>
+// ============================================================
+// Collect Now
+// ============================================================
 function collectNow() {
     var msg = document.getElementById('status-msg');
     msg.style.display = 'inline';
@@ -98,15 +189,418 @@ function collectNow() {
         .then(function() { setTimeout(function() { msg.style.display = 'none'; location.reload(); }, 3000); })
         .catch(function() { msg.textContent = 'Error'; });
 }
+setTimeout(function() { location.reload(); }, 60000);
+
+// ============================================================
+// Modal State
+// ============================================================
+var _disk = '';
+var _history = [];      // [{id, collected_at}] newest-first
+var _histIdx = 0;
+var _currentData = null;
+var _rawMode = false;
+
 function showDetails(disk) {
-    fetch('/api/smart/' + encodeURIComponent(disk))
-        .then(function(r) { return r.text(); })
-        .then(function(data) {
-            var w = window.open('', '_blank');
-            w.document.write('<pre style="font-family:monospace;padding:20px;white-space:pre-wrap;">' + data + '</pre>');
+    _disk = disk;
+    _history = [];
+    _histIdx = 0;
+    _currentData = null;
+    _rawMode = false;
+    document.getElementById('btn-raw-toggle').textContent = 'Raw JSON';
+    document.getElementById('modal-disk-name').textContent = disk;
+    document.getElementById('details-modal').style.display = 'flex';
+    document.getElementById('details-trend').style.display = 'none';
+    document.getElementById('details-content').innerHTML = '<div class="loading">Loading&#x2026;</div>';
+    document.body.style.overflow = 'hidden';
+
+    fetch('/api/smart/history?disk=' + encodeURIComponent(disk) + '&limit=200')
+        .then(function(r) { return r.json(); })
+        .then(function(d) {
+            _history = d.records || [];
+            updateHistoryNav();
+            if (_history.length > 0) {
+                loadRecord(_history[0].id);
+            } else {
+                document.getElementById('details-content').innerHTML = '<div class="err-msg">No data available for this disk.</div>';
+            }
+        })
+        .catch(function() {
+            document.getElementById('details-content').innerHTML = '<div class="err-msg">Failed to load history.</div>';
         });
 }
-setTimeout(function() { location.reload(); }, 60000);
+
+function closeDetails() {
+    document.getElementById('details-modal').style.display = 'none';
+    document.body.style.overflow = '';
+}
+
+function overlayClick(e) {
+    if (e.target === document.getElementById('details-modal')) closeDetails();
+}
+
+document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') closeDetails();
+});
+
+// ============================================================
+// History Navigation
+// ============================================================
+function updateHistoryNav() {
+    var n = _history.length;
+    var idx = _histIdx;
+    document.getElementById('hist-prev').disabled = (idx <= 0);
+    document.getElementById('hist-next').disabled = (idx >= n - 1);
+    document.getElementById('hist-count').textContent = n > 0 ? (idx + 1) + ' / ' + n + ' snapshots' : 'No snapshots';
+
+    var sel = document.getElementById('hist-select');
+    sel.innerHTML = '';
+    _history.forEach(function(rec, i) {
+        var opt = document.createElement('option');
+        opt.value = rec.id;
+        opt.textContent = fmtDate(rec.collected_at) + (i === 0 ? '  (Latest)' : '');
+        opt.selected = (i === idx);
+        sel.appendChild(opt);
+    });
+}
+
+function navHistory(delta) {
+    var next = _histIdx + delta;
+    if (next < 0 || next >= _history.length) return;
+    _histIdx = next;
+    updateHistoryNav();
+    loadRecord(_history[_histIdx].id);
+}
+
+function selectHistory() {
+    var id = parseInt(document.getElementById('hist-select').value, 10);
+    var idx = _history.findIndex(function(r) { return r.id === id; });
+    if (idx < 0) return;
+    _histIdx = idx;
+    updateHistoryNav();
+    loadRecord(id);
+}
+
+function loadRecord(id) {
+    document.getElementById('details-content').innerHTML = '<div class="loading">Loading&#x2026;</div>';
+    document.getElementById('details-trend').style.display = 'none';
+    fetch('/api/smart/record?id=' + id)
+        .then(function(r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+        })
+        .then(function(data) {
+            _currentData = data;
+            _rawMode ? showRaw() : renderSMART(data);
+        })
+        .catch(function() {
+            document.getElementById('details-content').innerHTML = '<div class="err-msg">Failed to load record.</div>';
+        });
+}
+
+function toggleRawView() {
+    _rawMode = !_rawMode;
+    document.getElementById('btn-raw-toggle').textContent = _rawMode ? 'Formatted' : 'Raw JSON';
+    if (!_currentData) return;
+    if (_rawMode) {
+        showRaw();
+    } else {
+        renderSMART(_currentData);
+    }
+}
+
+function showRaw() {
+    document.getElementById('details-content').innerHTML =
+        '<pre class="raw-pre">' + escHtml(JSON.stringify(_currentData, null, 2)) + '</pre>';
+}
+
+// ============================================================
+// SMART JSON Renderer  (fully generic — no hardcoded fields)
+// ============================================================
+function renderSMART(data) {
+    var html = '';
+    // Separate top-level scalars (less interesting) from complex values
+    var scalarKeys = [], complexKeys = [];
+    Object.keys(data).forEach(function(k) {
+        (isComplex(data[k]) ? complexKeys : scalarKeys).push(k);
+    });
+    // Group scalars into a single "Overview" section
+    if (scalarKeys.length > 0) {
+        var scalarObj = {};
+        scalarKeys.forEach(function(k) { scalarObj[k] = data[k]; });
+        html += makeSection('Overview', renderObject(scalarObj, '', 1), true);
+    }
+    complexKeys.forEach(function(k) {
+        html += makeSection(fmtKey(k), renderValue(data[k], k, 0), false);
+    });
+    document.getElementById('details-content').innerHTML = html || '<div class="err-msg">No data.</div>';
+}
+
+function isComplex(v) { return v !== null && typeof v === 'object'; }
+
+function makeSection(title, bodyHtml, openByDefault) {
+    var open = openByDefault !== false;
+    return '<div class="detail-section">' +
+        '<div class="detail-section-header' + (open ? ' is-open' : '') + '" onclick="toggleSection(this)">' +
+        '<span class="detail-section-arrow">' + (open ? '&#x25BE;' : '&#x25B8;') + '</span>' +
+        escHtml(title) +
+        '</div>' +
+        '<div class="detail-section-body" style="' + (open ? '' : 'display:none') + '">' +
+        bodyHtml +
+        '</div>' +
+        '</div>';
+}
+
+function toggleSection(hdr) {
+    var body = hdr.nextElementSibling;
+    var arrow = hdr.querySelector('.detail-section-arrow');
+    var open = body.style.display !== 'none';
+    body.style.display = open ? 'none' : '';
+    arrow.innerHTML = open ? '&#x25B8;' : '&#x25BE;';
+    hdr.classList.toggle('is-open', !open);
+}
+
+// depth controls object rendering depth to avoid deeply nested tables
+function renderValue(val, path, depth) {
+    if (val === null || val === undefined) return '<span class="val-null">&#x2014;</span>';
+    if (typeof val === 'boolean') return val
+        ? '<span class="bool-true">&#x2713; true</span>'
+        : '<span class="bool-false">&#x2717; false</span>';
+    if (typeof val === 'number') return renderNum(val, path);
+    if (typeof val === 'string') return '<span class="val-str">' + escHtml(val) + '</span>';
+    if (Array.isArray(val)) return renderArr(val, path, depth);
+    if (typeof val === 'object') {
+        if (depth >= 2) return renderCompact(val, path);
+        return renderObject(val, path, depth + 1);
+    }
+    return escHtml(String(val));
+}
+
+function renderNum(val, path) {
+    return '<span class="val-num">' + val + '</span>' +
+        (path ? ' <button class="btn-trend" data-path="' + escAttr(path) + '" onclick="onTrendClick(this)" title="View trend: ' + escAttr(path) + '">&#x1F4C8;</button>' : '');
+}
+
+function renderObject(obj, pathPrefix, depth) {
+    var keys = Object.keys(obj);
+    if (keys.length === 0) return '<span class="val-null">{ }</span>';
+    var html = '<table class="kv-table">';
+    keys.forEach(function(k) {
+        var cp = pathPrefix ? pathPrefix + '.' + k : k;
+        html += '<tr><td class="kv-key">' + escHtml(k) + '</td><td class="kv-val">' +
+            renderValue(obj[k], cp, depth) + '</td></tr>';
+    });
+    return html + '</table>';
+}
+
+function renderCompact(obj, pathPrefix) {
+    var parts = Object.keys(obj).map(function(k) {
+        var v = obj[k];
+        var cp = pathPrefix ? pathPrefix + '.' + k : k;
+        var vHtml;
+        if (typeof v === 'number')  vHtml = renderNum(v, cp);
+        else if (typeof v === 'boolean') vHtml = v ? '<span class="bool-true">&#x2713;</span>' : '<span class="bool-false">&#x2717;</span>';
+        else if (v === null)         vHtml = '<span class="val-null">&#x2014;</span>';
+        else                         vHtml = '<span class="val-str">' + escHtml(String(v)) + '</span>';
+        return '<span class="co-key">' + escHtml(k) + ':</span>\u00a0' + vHtml;
+    });
+    return '<span class="compact-obj">' + parts.join('&nbsp;&nbsp;') + '</span>';
+}
+
+function renderArr(arr, path, depth) {
+    if (arr.length === 0) return '<span class="val-null">[ ]</span>';
+    // Array of objects → HTML table
+    if (depth < 2 && isComplex(arr[0]) && !Array.isArray(arr[0])) {
+        return renderArrTable(arr, path, depth);
+    }
+    // Short array of primitives → inline list
+    if (arr.length <= 12 && arr.every(function(v) { return !isComplex(v); })) {
+        return arr.map(function(v, i) { return renderValue(v, path + '.' + i, depth); }).join(', ');
+    }
+    return '<span class="val-null">[' + arr.length + ' items]</span>';
+}
+
+function renderArrTable(arr, path, depth) {
+    var cols = Object.keys(arr[0]);
+    var html = '<div class="table-wrap"><table class="arr-table"><thead><tr>';
+    cols.forEach(function(c) { html += '<th>' + escHtml(c) + '</th>'; });
+    html += '</tr></thead><tbody>';
+    arr.forEach(function(item, i) {
+        html += '<tr>';
+        cols.forEach(function(c) {
+            var cp = path + '.' + i + '.' + c;
+            html += '<td>' + renderValue(item[c], cp, depth + 1) + '</td>';
+        });
+        html += '</tr>';
+    });
+    return html + '</tbody></table></div>';
+}
+
+// ============================================================
+// Trend Chart
+// ============================================================
+function onTrendClick(btn) {
+    showTrend(btn.getAttribute('data-path'));
+}
+
+function showTrend(path) {
+    var tDiv = document.getElementById('details-trend');
+    tDiv.style.display = 'block';
+    tDiv.innerHTML = '<div class="trend-panel"><div class="trend-panel-header">' +
+        '<span class="trend-title">&#x1F4C8; Loading trend&#x2026;</span>' +
+        '<button class="trend-close-btn" onclick="document.getElementById(\'details-trend\').style.display=\'none\'">&#x2715;</button>' +
+        '</div></div>';
+    document.getElementById('modal-body').scrollTop = 0;
+
+    fetch('/api/smart/trend?disk=' + encodeURIComponent(_disk) +
+          '&path=' + encodeURIComponent(path) + '&limit=200')
+        .then(function(r) { return r.json(); })
+        .then(function(d) { renderTrend(tDiv, path, d.points || []); })
+        .catch(function() {
+            tDiv.innerHTML = '<div class="err-msg">Failed to load trend data.</div>';
+        });
+}
+
+function renderTrend(container, path, points) {
+    if (points.length === 0) {
+        container.innerHTML = '<div class="trend-panel"><div class="trend-panel-header">' +
+            '<span class="trend-title">&#x1F4C8; No numeric data for <code>' + escHtml(path) + '</code></span>' +
+            '<button class="trend-close-btn" onclick="document.getElementById(\'details-trend\').style.display=\'none\'">&#x2715;</button>' +
+            '</div></div>';
+        return;
+    }
+    container.innerHTML =
+        '<div class="trend-panel">' +
+        '<div class="trend-panel-header">' +
+        '<span class="trend-title">&#x1F4C8; Trend: <code>' + escHtml(path) + '</code>' +
+        ' &nbsp;<span style="font-weight:400;color:#4a70b8;font-size:.78rem">(' + points.length + ' snapshots)</span></span>' +
+        '<button class="trend-close-btn" onclick="document.getElementById(\'details-trend\').style.display=\'none\'">&#x2715;</button>' +
+        '</div>' +
+        '<div class="trend-canvas-wrap"><canvas id="trend-canvas" height="200" style="width:100%;display:block"></canvas></div>' +
+        '</div>';
+    // Draw after layout
+    requestAnimationFrame(function() {
+        var c = document.getElementById('trend-canvas');
+        if (c) { c.width = c.offsetWidth || 800; drawChart(c, points); }
+    });
+}
+
+function drawChart(canvas, points) {
+    var ctx = canvas.getContext('2d');
+    var W = canvas.width, H = canvas.height;
+    var padL = 56, padR = 18, padT = 18, padB = 44;
+    var cW = W - padL - padR, cH = H - padT - padB;
+    var vals = points.map(function(p) { return p.value; });
+    var minV = Math.min.apply(null, vals), maxV = Math.max.apply(null, vals);
+    if (minV === maxV) { minV -= 1; maxV += 1; }
+    var rng = maxV - minV;
+
+    function px(i)  { return padL + cW * i / Math.max(points.length - 1, 1); }
+    function py(v)  { return padT + cH - cH * (v - minV) / rng; }
+
+    ctx.clearRect(0, 0, W, H);
+
+    // Background
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, W, H);
+
+    // Grid lines + Y labels
+    var yTicks = 5;
+    ctx.textAlign = 'right';
+    ctx.font = '11px system-ui,sans-serif';
+    for (var i = 0; i <= yTicks; i++) {
+        var v = minV + rng * i / yTicks;
+        var y = py(v);
+        ctx.strokeStyle = '#eaecef';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + cW, y); ctx.stroke();
+        ctx.fillStyle = '#999';
+        ctx.fillText(fmtNum(v), padL - 6, y + 4);
+    }
+
+    // Axes
+    ctx.strokeStyle = '#d0d4da';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(padL, padT); ctx.lineTo(padL, padT + cH); ctx.lineTo(padL + cW, padT + cH);
+    ctx.stroke();
+
+    // X labels (up to 8 evenly spaced)
+    var step = Math.max(1, Math.ceil(points.length / 8));
+    ctx.textAlign = 'center';
+    ctx.font = '10px system-ui,sans-serif';
+    ctx.fillStyle = '#aaa';
+    for (var j = 0; j < points.length; j += step) {
+        var x = px(j);
+        var d = new Date(points[j].collected_at);
+        var lbl = (d.getMonth() + 1) + '/' + d.getDate() + '\n' +
+            pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+        var parts = lbl.split('\n');
+        ctx.fillText(parts[0], x, padT + cH + 16);
+        ctx.fillText(parts[1], x, padT + cH + 28);
+    }
+    // Last point label (if not already covered by step)
+    var last = points.length - 1;
+    if (last % step !== 0) {
+        var xl = px(last);
+        var dl = new Date(points[last].collected_at);
+        ctx.fillText((dl.getMonth() + 1) + '/' + dl.getDate(), xl, padT + cH + 16);
+        ctx.fillText(pad2(dl.getHours()) + ':' + pad2(dl.getMinutes()), xl, padT + cH + 28);
+    }
+
+    // Area fill
+    ctx.fillStyle = 'rgba(79,142,247,0.08)';
+    ctx.beginPath();
+    points.forEach(function(p, i) {
+        i === 0 ? ctx.moveTo(px(i), py(p.value)) : ctx.lineTo(px(i), py(p.value));
+    });
+    ctx.lineTo(px(last), padT + cH);
+    ctx.lineTo(padL, padT + cH);
+    ctx.closePath();
+    ctx.fill();
+
+    // Line
+    ctx.strokeStyle = '#4f8ef7';
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    points.forEach(function(p, i) {
+        i === 0 ? ctx.moveTo(px(i), py(p.value)) : ctx.lineTo(px(i), py(p.value));
+    });
+    ctx.stroke();
+
+    // Dots (show all if ≤30 points, else spaced)
+    ctx.fillStyle = '#4f8ef7';
+    var dotStep = points.length <= 30 ? 1 : Math.ceil(points.length / 20);
+    for (var k = 0; k < points.length; k++) {
+        if (k % dotStep === 0 || k === last) {
+            ctx.beginPath();
+            ctx.arc(px(k), py(points[k].value), 3, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+}
+
+// ============================================================
+// Utilities
+// ============================================================
+function fmtKey(k) {
+    return k.replace(/_/g, ' ').replace(/\b\w/g, function(c) { return c.toUpperCase(); });
+}
+function fmtDate(iso) {
+    var d = new Date(iso);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
+        ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+}
+function fmtNum(v) {
+    return v % 1 === 0 ? String(v) : v.toFixed(2);
+}
+function pad2(n) { return n < 10 ? '0' + n : String(n); }
+function escHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function escAttr(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
 </script>
 </body>
 </html>

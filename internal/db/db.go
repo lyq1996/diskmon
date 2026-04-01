@@ -101,6 +101,27 @@ func (d *DB) GetSmartRecords(disk string, limit int) ([]*SmartRecord, error) {
 	return records, rows.Err()
 }
 
+func (d *DB) GetSmartRecordByID(id int64) (*SmartRecord, error) {
+	row := d.conn.QueryRow(
+		`SELECT id, disk, collected_at, raw_json FROM smart_records WHERE id = ?`,
+		id,
+	)
+	r := &SmartRecord{}
+	var collectedAt string
+	err := row.Scan(&r.ID, &r.Disk, &collectedAt, &r.RawJSON)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.CollectedAt, err = time.Parse(time.RFC3339, collectedAt)
+	if err != nil {
+		log.Printf("db: failed to parse collected_at %q: %v", collectedAt, err)
+	}
+	return r, nil
+}
+
 func (d *DB) Close() error {
 	return d.conn.Close()
 }
