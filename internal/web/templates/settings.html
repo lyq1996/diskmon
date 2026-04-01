@@ -141,43 +141,58 @@ function saveSettings() {
             disks.push({ path: path, type: type });
         }
     });
-    var interval = parseInt(document.getElementById('interval').value) || 3600;
-    var retention = parseInt(document.getElementById('retention').value) || 500;
-    var port = parseInt(document.getElementById('port').value) || 8080;
+    var interval = parseInt(document.getElementById('interval').value);
+    var retention = parseInt(document.getElementById('retention').value);
+    var port = parseInt(document.getElementById('port').value);
     var username = document.getElementById('new-username').value.trim();
     var currentPwd = document.getElementById('current-password').value;
     var newPwd = document.getElementById('new-password').value;
     var status = document.getElementById('save-status');
+
+    // Client-side validation
+    if (!interval || interval < 60) {
+        status.style.color = '#e74c3c';
+        status.textContent = 'Interval must be at least 60 seconds.';
+        return;
+    }
+    if (!retention || retention < 10) {
+        status.style.color = '#e74c3c';
+        status.textContent = 'Max records must be at least 10.';
+        return;
+    }
+    if (!port || port < 1 || port > 65535) {
+        status.style.color = '#e74c3c';
+        status.textContent = 'Port must be between 1 and 65535.';
+        return;
+    }
+    if (currentPwd && newPwd && newPwd.length < 8) {
+        status.style.color = '#e74c3c';
+        status.textContent = 'New password must be at least 8 characters.';
+        return;
+    }
+
     status.style.color = '#999';
     status.textContent = 'Saving\u2026';
 
-    var promises = [
-        fetch('/api/settings', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ disks: disks, interval: interval, port: port, retention_count: retention })
-        }).then(function(r) {
-            if (!r.ok) return r.text().then(function(t) { throw new Error(t.trim()); });
-            return r.json();
-        })
-    ];
-
+    var body = { disks: disks, interval: interval, port: port, retention_count: retention };
     if (currentPwd) {
-        promises.push(
-            fetch('/api/account', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username: username, current_password: currentPwd, new_password: newPwd })
-            }).then(function(r) {
-                if (!r.ok) return r.text().then(function(t) { throw new Error('Account: ' + t.trim()); });
-                return r.json();
-            })
-        );
+        body.username = username;
+        body.current_password = currentPwd;
+        body.new_password = newPwd;
     }
 
-    Promise.all(promises).then(function() {
+    fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    }).then(function(r) {
+        return r.json().then(function(data) {
+            if (!r.ok) throw new Error(data.error || 'Error saving settings');
+            return data;
+        });
+    }).then(function(data) {
         status.style.color = '#27ae60';
-        if (currentPwd) {
+        if (data.session_invalidated) {
             status.textContent = 'Saved! Redirecting to login\u2026';
             setTimeout(function() { window.location.href = '/login'; }, 1500);
         } else {

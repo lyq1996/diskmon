@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -173,11 +174,52 @@ func (h *handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// jsonError writes a JSON {"error": message} response with the given HTTP status.
+func jsonError(w http.ResponseWriter, message string, code int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": message})
+}
+
+// isValidDiskPath checks that a device path is an absolute path with no
+// whitespace or shell-dangerous characters.
+func isValidDiskPath(p string) bool {
+	if len(p) < 2 || len(p) > 256 || p[0] != '/' {
+		return false
+	}
+	for _, r := range p {
+		if unicode.IsSpace(r) || strings.ContainsRune(";|&><`$", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// isValidDiskType checks that the smartctl device type contains only safe
+// characters (letters, digits, commas, hyphens) and is within a sane length.
+func isValidDiskType(t string) bool {
+	if len(t) == 0 || len(t) > 32 {
+		return false
+	}
+	for _, r := range t {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != ',' && r != '-' && r != '+' {
+			return false
+		}
+	}
+	return true
+}
+
+
 type settingsRequest struct {
+	// Config fields
 	Disks          []config.DiskEntry `json:"disks"`
 	Interval       int                `json:"interval"`
 	Port           int                `json:"port"`
 	RetentionCount int                `json:"retention_count"`
+	// Account fields (account update only happens when CurrentPassword is provided)
+	Username        string `json:"username"`
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
 }
 
 func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
@@ -187,11 +229,81 @@ func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 	}
 	var req settingsRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid JSON", http.StatusBadRequest)
+		jsonError(w, "invalid JSON", http.StatusBadRequest)
 		return
 	}
 
-	// Detect newly added disks before updating config (1.1)
+	// --- Validate config fields ---
+	if req.Interval < 60 || req.Interval > 365*24*3600 {
+		jsonError(w, "interval must be between 60 and 31536000 seconds", http.StatusBadRequest)
+		return
+	}
+	if req.RetentionCount < 10 || req.RetentionCount > 100000 {
+		jsonError(w, "retention_count must be between 10 and 100000", http.StatusBadRequest)
+		return
+	}
+	if req.Port < 1 || req.Port > 65535 {
+		jsonError(w, "port must be between 1 and 65535", http.StatusBadRequest)
+		return
+	}
+	for _, d := range req.Disks {
+		if !isValidDiskPath(d.Path) {
+			jsonError(w, fmt.Sprintf("invalid disk path: %q", d.Path), http.StatusBadRequest)
+			return
+		}
+		if d.Type != "" && !isValidDiskType(d.Type) {
+			jsonError(w, fmt.Sprintf("invalid disk type: %q", d.Type), http.StatusBadRequest)
+			return
+		}
+	}
+
+	// --- Optionally validate and apply account update ---
+	sessionInvalidated := false
+	if req.CurrentPassword != "" {
+		auth := h.cfg.GetAuth()
+		if bcrypt.CompareHashAndPassword([]byte(auth.PasswordHash), []byte(req.CurrentPassword)) != nil {
+			jsonError(w, "current password is incorrect", http.StatusUnauthorized)
+			return
+		}
+
+		newUsername := req.Username
+		if newUsername == "" {
+			newUsername = auth.Username
+		}
+		if len(newUsername) < 1 || len(newUsername) > 64 {
+			jsonError(w, "username must be between 1 and 64 characters", http.StatusBadRequest)
+			return
+		}
+		for _, ch := range newUsername {
+			if unicode.IsControl(ch) {
+				jsonError(w, "username contains invalid characters", http.StatusBadRequest)
+				return
+			}
+		}
+
+		newAuth := auth
+		newAuth.Username = newUsername
+		if req.NewPassword != "" {
+			if len(req.NewPassword) < 8 {
+				jsonError(w, "new password must be at least 8 characters", http.StatusBadRequest)
+				return
+			}
+			hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+			if err != nil {
+				log.Printf("failed to hash password: %v", err)
+				jsonError(w, "internal server error", http.StatusInternalServerError)
+				return
+			}
+			newAuth.PasswordHash = string(hash)
+			sessionInvalidated = true
+		} else if newAuth.Username != auth.Username {
+			sessionInvalidated = true
+		}
+		h.cfg.SetAuth(newAuth)
+	}
+
+	// --- Apply config changes ---
+	oldInterval := h.cfg.GetInterval()
 	var newDisks []config.DiskEntry
 	if req.Disks != nil {
 		oldPaths := make(map[string]bool)
@@ -205,28 +317,34 @@ func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 		}
 		h.cfg.SetDiskEntries(req.Disks)
 	}
-	if req.Interval > 0 {
-		h.cfg.SetInterval(req.Interval)
-	}
-	if req.Port > 0 && req.Port <= 65535 {
-		h.cfg.SetPort(req.Port)
-	}
-	if req.RetentionCount > 0 {
-		h.cfg.SetRetentionCount(req.RetentionCount)
-	}
+	h.cfg.SetInterval(req.Interval)
+	h.cfg.SetPort(req.Port)
+	h.cfg.SetRetentionCount(req.RetentionCount)
+
 	if err := h.cfg.Save(); err != nil {
 		log.Printf("failed to save config: %v", err)
-		http.Error(w, "failed to save config", http.StatusInternalServerError)
+		jsonError(w, "failed to save config", http.StatusInternalServerError)
 		return
 	}
 
-	// Trigger immediate collection for newly added disks (1.1)
+	// Reset collector timer when interval changed.
+	if req.Interval != oldInterval {
+		h.collector.Reconfigure()
+	}
+	// Trigger immediate collection for newly added disks.
 	for _, e := range newDisks {
 		h.collector.CollectDiskAsync(e)
 	}
+	// Invalidate sessions if credentials changed.
+	if sessionInvalidated {
+		invalidateAllSessions()
+	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":              "ok",
+		"session_invalidated": sessionInvalidated,
+	})
 }
 
 func (h *handler) handleAPISmart(w http.ResponseWriter, r *http.Request) {

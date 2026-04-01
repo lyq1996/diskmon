@@ -12,22 +12,24 @@ import (
 )
 
 type Collector struct {
-	cfg       *config.Config
-	db        *db.DB
-	ctx       context.Context
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
-	collectCh chan struct{}
+	cfg        *config.Config
+	db         *db.DB
+	ctx        context.Context
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup
+	collectCh  chan struct{}
+	reconfigCh chan struct{}
 }
 
 func NewCollector(cfg *config.Config, database *db.DB) *Collector {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Collector{
-		cfg:       cfg,
-		db:        database,
-		ctx:       ctx,
-		cancel:    cancel,
-		collectCh: make(chan struct{}, 1),
+		cfg:        cfg,
+		db:         database,
+		ctx:        ctx,
+		cancel:     cancel,
+		collectCh:  make(chan struct{}, 1),
+		reconfigCh: make(chan struct{}, 1),
 	}
 }
 
@@ -48,6 +50,9 @@ func (c *Collector) Start() {
 			case <-c.collectCh:
 				timer.Stop()
 				c.collect()
+			case <-c.reconfigCh:
+				// Interval was updated; stop the old timer and re-loop with the new value.
+				timer.Stop()
 			}
 		}
 	}()
@@ -61,6 +66,15 @@ func (c *Collector) Stop() {
 func (c *Collector) CollectNow() {
 	select {
 	case c.collectCh <- struct{}{}:
+	default:
+	}
+}
+
+// Reconfigure signals the collector to reset its interval timer so that
+// changes to the configured interval take effect immediately.
+func (c *Collector) Reconfigure() {
+	select {
+	case c.reconfigCh <- struct{}{}:
 	default:
 	}
 }

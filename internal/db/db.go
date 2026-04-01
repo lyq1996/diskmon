@@ -127,7 +127,21 @@ func (d *DB) Close() error {
 }
 
 // PruneOldRecords deletes records for a disk beyond the newest `keep` records.
+// To avoid deleting one row per insert, pruning is amortized: it only runs when
+// the record count exceeds keep + batch (batch = max(20, keep/10)), and then
+// deletes all records beyond `keep` in a single statement.
 func (d *DB) PruneOldRecords(disk string, keep int) error {
+	batch := keep / 10
+	if batch < 20 {
+		batch = 20
+	}
+	var count int
+	if err := d.conn.QueryRow(`SELECT COUNT(*) FROM smart_records WHERE disk = ?`, disk).Scan(&count); err != nil {
+		return err
+	}
+	if count <= keep+batch {
+		return nil
+	}
 	_, err := d.conn.Exec(`
 		DELETE FROM smart_records
 		WHERE disk = ? AND id NOT IN (
