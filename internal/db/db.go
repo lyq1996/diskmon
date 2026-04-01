@@ -125,3 +125,13 @@ func (d *DB) GetSmartRecordByID(id int64) (*SmartRecord, error) {
 func (d *DB) Close() error {
 	return d.conn.Close()
 }
+
+// PruneOldRecords deletes records for a disk beyond the newest `keep` records.
+func (d *DB) PruneOldRecords(disk string, keep int) error {
+	_, err := d.conn.Exec(`
+		DELETE FROM smart_records
+		WHERE disk = ? AND id NOT IN (
+			SELECT id FROM smart_records WHERE disk = ? ORDER BY collected_at DESC LIMIT ?
+		)`, disk, disk, keep)
+	return err
+}

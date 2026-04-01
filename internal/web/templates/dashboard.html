@@ -97,6 +97,17 @@
         .loading { padding: 48px; text-align: center; color: #999; font-size: .9rem; }
         .err-msg { padding: 24px; text-align: center; color: #e74c3c; font-size: .9rem; }
         .raw-pre { padding: 16px; background: #f8f9fa; font-family: 'Menlo', 'Monaco', monospace; font-size: .77rem; white-space: pre-wrap; word-break: break-all; line-height: 1.55; color: #333; }
+        /* === Mobile === */
+        @media (max-width: 700px) {
+            .container { padding: 0 10px; }
+            .toolbar { flex-wrap: wrap; gap: 8px; }
+            .disk-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+            .disk-table { min-width: 560px; }
+            .modal-overlay { padding: 0; }
+            .modal-panel { border-radius: 0; max-height: 100vh; height: 100%; }
+            .history-nav select { min-width: 140px; }
+            .kv-key { width: 130px; font-size: .75rem; }
+        }
     </style>
 </head>
 <body>
@@ -117,6 +128,7 @@
         </div>
     </div>
     {{if .Disks}}
+    <div class="disk-table-wrap">
     <table class="disk-table">
         <thead>
             <tr>
@@ -149,6 +161,7 @@
         {{end}}
         </tbody>
     </table>
+    </div>
     {{else}}
     <div class="empty">
         <p>No disks monitored yet. Go to <a href="/settings">Settings</a> to configure disks or click "Collect Now".</p>
@@ -158,7 +171,7 @@
 
 <!-- ======== Details Modal ======== -->
 <div id="details-modal" class="modal-overlay" style="display:none" onclick="overlayClick(event)">
-    <div class="modal-panel">
+    <div class="modal-panel" onclick="event.stopPropagation()">
         <div class="modal-header">
             <span class="modal-header-title">Details: <span id="modal-disk-name" class="modal-header-disk"></span></span>
             <button class="modal-btn" onclick="toggleRawView()" id="btn-raw-toggle">Raw JSON</button>
@@ -189,7 +202,8 @@ function collectNow() {
         .then(function() { setTimeout(function() { msg.style.display = 'none'; location.reload(); }, 3000); })
         .catch(function() { msg.textContent = 'Error'; });
 }
-setTimeout(function() { location.reload(); }, 60000);
+// Auto-reload every 60s, but skip if the details modal is open
+setInterval(function() { if (!_disk) location.reload(); }, 60000);
 
 // ============================================================
 // Modal State
@@ -232,6 +246,7 @@ function showDetails(disk) {
 function closeDetails() {
     document.getElementById('details-modal').style.display = 'none';
     document.body.style.overflow = '';
+    _disk = '';
 }
 
 function overlayClick(e) {
@@ -376,8 +391,39 @@ function renderValue(val, path, depth) {
 }
 
 function renderNum(val, path) {
-    return '<span class="val-num">' + val + '</span>' +
-        (path ? ' <button class="btn-trend" data-path="' + escAttr(path) + '" onclick="onTrendClick(this)" title="View trend: ' + escAttr(path) + '">&#x1F4C8;</button>' : '');
+    var btn = isTrendablePath(path)
+        ? ' <button class="btn-trend" data-path="' + escAttr(path) + '" onclick="onTrendClick(this)" title="View trend: ' + escAttr(path) + '">&#x1F4C8;</button>'
+        : '';
+    return '<span class="val-num">' + val + '</span>' + btn;
+}
+
+// isTrendablePath decides whether a chart trend button should be shown for a
+// given dot-separated JSON path.  The goal is to surface historically useful
+// numeric metrics while hiding noise (e.g. firmware revision numbers, JSON
+// schema version integers, etc.).
+//
+// Rules (in priority order):
+//   1. ATA/SAT disks  → ata_smart_attributes.table.<n>.*
+//   2. NVMe disks     → nvme_smart_health_information_log.*
+//   3. SCSI disks     → scsi_error_counter_log.* / scsi_grown_defect_list
+//   4. Any disk type  → temperature.current, power_on_time.hours,
+//                       power_cycle_count, rotation_rate
+//   Everything else   → no trend button
+function isTrendablePath(path) {
+    if (!path) return false;
+    // ATA/SAT: only numeric fields inside ata_smart_attributes.table entries
+    if (/^ata_smart_attributes\.table\.\d+\./.test(path)) return true;
+    // NVMe health log
+    if (path.startsWith('nvme_smart_health_information_log.')) return true;
+    // SCSI error counters / grown defect list
+    if (path.startsWith('scsi_error_counter_log.')) return true;
+    if (path.startsWith('scsi_grown_defect_list')) return true;
+    // Universal metrics useful across all disk types
+    if (path === 'temperature.current') return true;
+    if (path === 'power_on_time.hours') return true;
+    if (path === 'power_cycle_count') return true;
+    if (path === 'rotation_rate') return true;
+    return false;
 }
 
 function renderObject(obj, pathPrefix, depth) {

@@ -19,21 +19,23 @@ type DiskEntry struct {
 }
 
 type Config struct {
-	mu       sync.RWMutex `yaml:"-"`
-	Port     int          `yaml:"port"`
-	Interval int          `yaml:"interval"`
-	Disks    []DiskEntry  `yaml:"disks"`
-	DBPath   string       `yaml:"db_path"`
-	Auth     Auth         `yaml:"auth"`
-	filePath string       `yaml:"-"`
+	mu             sync.RWMutex `yaml:"-"`
+	Port           int          `yaml:"port"`
+	Interval       int          `yaml:"interval"`
+	Disks          []DiskEntry  `yaml:"disks"`
+	DBPath         string       `yaml:"db_path"`
+	Auth           Auth         `yaml:"auth"`
+	RetentionCount int          `yaml:"retention_count"`
+	filePath       string       `yaml:"-"`
 }
 
 func Load(path string) (*Config, error) {
 	cfg := &Config{
-		Port:     8080,
-		Interval: 3600,
-		DBPath:   "diskmon.db",
-		filePath: path,
+		Port:           8080,
+		Interval:       3600,
+		DBPath:         "diskmon.db",
+		RetentionCount: 500,
+		filePath:       path,
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -108,4 +110,19 @@ func (c *Config) SetPort(port int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.Port = port
+}
+
+func (c *Config) GetRetentionCount() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.RetentionCount <= 0 {
+		return 500
+	}
+	return c.RetentionCount
+}
+
+func (c *Config) SetRetentionCount(n int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.RetentionCount = n
 }

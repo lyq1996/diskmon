@@ -65,6 +65,16 @@ func (c *Collector) CollectNow() {
 	}
 }
 
+// CollectDiskAsync triggers an immediate collection for a single disk
+// in a background goroutine.  Errors are only logged.
+func (c *Collector) CollectDiskAsync(entry config.DiskEntry) {
+	go func() {
+		if err := c.collectDisk(entry); err != nil {
+			log.Printf("failed to collect SMART data for %s: %v", entry.Path, err)
+		}
+	}()
+}
+
 func (c *Collector) collect() {
 	disks := c.cfg.GetDiskEntries()
 	for _, entry := range disks {
@@ -94,5 +104,12 @@ func (c *Collector) collectDisk(entry config.DiskEntry) error {
 		// if we still got JSON output, store it and log the condition.
 		log.Printf("smartctl exited with error for %s (output still stored): %v", entry.Path, err)
 	}
-	return c.db.InsertSmartRecord(entry.Path, string(out))
+	if err := c.db.InsertSmartRecord(entry.Path, string(out)); err != nil {
+		return err
+	}
+	keep := c.cfg.GetRetentionCount()
+	if pruneErr := c.db.PruneOldRecords(entry.Path, keep); pruneErr != nil {
+		log.Printf("failed to prune old records for %s: %v", entry.Path, pruneErr)
+	}
+	return nil
 }

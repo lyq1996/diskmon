@@ -163,19 +163,21 @@ func (h *handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := t.Execute(w, map[string]interface{}{
-		"Disks":    h.cfg.GetDiskEntries(),
-		"Interval": h.cfg.GetInterval(),
-		"Port":     h.cfg.GetPort(),
-		"Username": h.cfg.GetAuth().Username,
+		"Disks":          h.cfg.GetDiskEntries(),
+		"Interval":       h.cfg.GetInterval(),
+		"Port":           h.cfg.GetPort(),
+		"Username":       h.cfg.GetAuth().Username,
+		"RetentionCount": h.cfg.GetRetentionCount(),
 	}); err != nil {
 		log.Printf("template execute error: %v", err)
 	}
 }
 
 type settingsRequest struct {
-	Disks    []config.DiskEntry `json:"disks"`
-	Interval int                `json:"interval"`
-	Port     int                `json:"port"`
+	Disks          []config.DiskEntry `json:"disks"`
+	Interval       int                `json:"interval"`
+	Port           int                `json:"port"`
+	RetentionCount int                `json:"retention_count"`
 }
 
 func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
@@ -188,7 +190,19 @@ func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
 		return
 	}
+
+	// Detect newly added disks before updating config (1.1)
+	var newDisks []config.DiskEntry
 	if req.Disks != nil {
+		oldPaths := make(map[string]bool)
+		for _, e := range h.cfg.GetDiskEntries() {
+			oldPaths[e.Path] = true
+		}
+		for _, e := range req.Disks {
+			if !oldPaths[e.Path] {
+				newDisks = append(newDisks, e)
+			}
+		}
 		h.cfg.SetDiskEntries(req.Disks)
 	}
 	if req.Interval > 0 {
@@ -197,11 +211,20 @@ func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 	if req.Port > 0 && req.Port <= 65535 {
 		h.cfg.SetPort(req.Port)
 	}
+	if req.RetentionCount > 0 {
+		h.cfg.SetRetentionCount(req.RetentionCount)
+	}
 	if err := h.cfg.Save(); err != nil {
 		log.Printf("failed to save config: %v", err)
 		http.Error(w, "failed to save config", http.StatusInternalServerError)
 		return
 	}
+
+	// Trigger immediate collection for newly added disks (1.1)
+	for _, e := range newDisks {
+		h.collector.CollectDiskAsync(e)
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 }
@@ -278,6 +301,8 @@ func (h *handler) handleAPIAccount(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to save config", http.StatusInternalServerError)
 		return
 	}
+	// Invalidate all sessions so the user must re-login with new credentials (1.2)
+	invalidateAllSessions()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 }

@@ -79,6 +79,12 @@ func getSession(r *http.Request) *sessionData {
 	return &data
 }
 
+func invalidateAllSessions() {
+	sessionStoreMu.Lock()
+	sessionStore = make(map[string]sessionData)
+	sessionStoreMu.Unlock()
+}
+
 func deleteSession(w http.ResponseWriter, r *http.Request) {
 	cookie, err := r.Cookie(sessionCookieName)
 	if err == nil {
