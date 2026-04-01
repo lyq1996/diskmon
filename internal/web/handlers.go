@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -70,7 +71,7 @@ func (h *handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		auth := h.cfg.GetAuth()
 		if username == auth.Username && bcrypt.CompareHashAndPassword([]byte(auth.PasswordHash), []byte(password)) == nil {
 			recordLoginSuccess(ip)
-			if err := createSession(w, username); err != nil {
+			if err := createSession(w, r, username); err != nil {
 				log.Printf("failed to create session: %v", err)
 				http.Error(w, "internal server error", http.StatusInternalServerError)
 				return
@@ -243,7 +244,6 @@ func isValidDiskType(t string) bool {
 	return true
 }
 
-
 type settingsRequest struct {
 	// Config fields
 	Disks          []config.DiskEntry `json:"disks"`
@@ -259,11 +259,18 @@ type settingsRequest struct {
 
 func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		jsonError(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB
 	var req settingsRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		jsonError(w, "invalid JSON", http.StatusBadRequest)
+		return
+	}
+	if err := dec.Decode(&struct{}{}); err == nil {
 		jsonError(w, "invalid JSON", http.StatusBadRequest)
 		return
 	}
@@ -288,6 +295,13 @@ func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if d.Type != "" && !isValidDiskType(d.Type) {
 			jsonError(w, fmt.Sprintf("invalid disk type: %q", d.Type), http.StatusBadRequest)
+			return
+		}
+	}
+	if req.WebhookURL != "" {
+		u, err := url.ParseRequestURI(req.WebhookURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			jsonError(w, "webhook_url must be a valid http/https URL", http.StatusBadRequest)
 			return
 		}
 	}
@@ -355,6 +369,7 @@ func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 	h.cfg.SetInterval(req.Interval)
 	h.cfg.SetPort(req.Port)
 	h.cfg.SetRetentionCount(req.RetentionCount)
+	h.cfg.SetNotify(config.Notify{WebhookURL: req.WebhookURL})
 
 	if err := h.cfg.Save(); err != nil {
 		log.Printf("failed to save config: %v", err)
@@ -385,16 +400,16 @@ func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 func (h *handler) handleAPISmart(w http.ResponseWriter, r *http.Request) {
 	disk := strings.TrimPrefix(r.URL.Path, "/api/smart/")
 	if disk == "" {
-		http.Error(w, "disk not specified", http.StatusBadRequest)
+		jsonError(w, "disk not specified", http.StatusBadRequest)
 		return
 	}
 	record, err := h.db.GetLatestSmartRecord(disk)
 	if err != nil {
-		http.Error(w, "database error", http.StatusInternalServerError)
+		jsonError(w, "database error", http.StatusInternalServerError)
 		return
 	}
 	if record == nil {
-		http.Error(w, "no data", http.StatusNotFound)
+		jsonError(w, "no data", http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -403,7 +418,7 @@ func (h *handler) handleAPISmart(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) handleAPICollect(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		jsonError(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	h.collector.CollectNow()
@@ -411,61 +426,12 @@ func (h *handler) handleAPICollect(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"status": "collecting"})
 }
 
-type accountRequest struct {
-	Username        string `json:"username"`
-	CurrentPassword string `json:"current_password"`
-	NewPassword     string `json:"new_password"`
-}
-
-func (h *handler) handleAPIAccount(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var req accountRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid JSON", http.StatusBadRequest)
-		return
-	}
-
-	auth := h.cfg.GetAuth()
-	if bcrypt.CompareHashAndPassword([]byte(auth.PasswordHash), []byte(req.CurrentPassword)) != nil {
-		http.Error(w, "current password is incorrect", http.StatusUnauthorized)
-		return
-	}
-
-	newAuth := auth
-	if req.Username != "" {
-		newAuth.Username = req.Username
-	}
-	if req.NewPassword != "" {
-		hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
-		if err != nil {
-			log.Printf("failed to hash password: %v", err)
-			http.Error(w, "internal server error", http.StatusInternalServerError)
-			return
-		}
-		newAuth.PasswordHash = string(hash)
-	}
-
-	h.cfg.SetAuth(newAuth)
-	if err := h.cfg.Save(); err != nil {
-		log.Printf("failed to save config: %v", err)
-		http.Error(w, "failed to save config", http.StatusInternalServerError)
-		return
-	}
-	// Invalidate all sessions so the user must re-login with new credentials (1.2)
-	invalidateAllSessions()
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
-}
-
 // handleAPISmartHistory returns the list of record metadata (id + collected_at)
 // for a disk, newest first.  Query params: disk, limit (default 100).
 func (h *handler) handleAPISmartHistory(w http.ResponseWriter, r *http.Request) {
 	disk := r.URL.Query().Get("disk")
 	if disk == "" {
-		http.Error(w, "disk parameter required", http.StatusBadRequest)
+		jsonError(w, "disk parameter required", http.StatusBadRequest)
 		return
 	}
 	limit := 100
@@ -474,9 +440,9 @@ func (h *handler) handleAPISmartHistory(w http.ResponseWriter, r *http.Request) 
 			limit = n
 		}
 	}
-	records, err := h.db.GetSmartRecords(disk, limit)
+	records, err := h.db.GetSmartRecordsMeta(disk, limit)
 	if err != nil {
-		http.Error(w, "database error", http.StatusInternalServerError)
+		jsonError(w, "database error", http.StatusInternalServerError)
 		return
 	}
 	type recordMeta struct {
@@ -499,21 +465,21 @@ func (h *handler) handleAPISmartHistory(w http.ResponseWriter, r *http.Request) 
 func (h *handler) handleAPISmartRecord(w http.ResponseWriter, r *http.Request) {
 	idStr := r.URL.Query().Get("id")
 	if idStr == "" {
-		http.Error(w, "id parameter required", http.StatusBadRequest)
+		jsonError(w, "id parameter required", http.StatusBadRequest)
 		return
 	}
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		http.Error(w, "invalid id", http.StatusBadRequest)
+		jsonError(w, "invalid id", http.StatusBadRequest)
 		return
 	}
 	record, err := h.db.GetSmartRecordByID(id)
 	if err != nil {
-		http.Error(w, "database error", http.StatusInternalServerError)
+		jsonError(w, "database error", http.StatusInternalServerError)
 		return
 	}
 	if record == nil {
-		http.Error(w, "record not found", http.StatusNotFound)
+		jsonError(w, "record not found", http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -564,7 +530,7 @@ func (h *handler) handleAPISmartTrend(w http.ResponseWriter, r *http.Request) {
 	disk := r.URL.Query().Get("disk")
 	path := r.URL.Query().Get("path")
 	if disk == "" || path == "" {
-		http.Error(w, "disk and path parameters required", http.StatusBadRequest)
+		jsonError(w, "disk and path parameters required", http.StatusBadRequest)
 		return
 	}
 	limit := 100
@@ -575,7 +541,7 @@ func (h *handler) handleAPISmartTrend(w http.ResponseWriter, r *http.Request) {
 	}
 	records, err := h.db.GetSmartRecords(disk, limit)
 	if err != nil {
-		http.Error(w, "database error", http.StatusInternalServerError)
+		jsonError(w, "database error", http.StatusInternalServerError)
 		return
 	}
 	type trendPoint struct {
