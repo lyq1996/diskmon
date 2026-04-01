@@ -37,7 +37,11 @@ func (h *handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		password := r.FormValue("password")
 		auth := h.cfg.GetAuth()
 		if username == auth.Username && bcrypt.CompareHashAndPassword([]byte(auth.PasswordHash), []byte(password)) == nil {
-			createSession(w, username)
+			if err := createSession(w, username); err != nil {
+				log.Printf("failed to create session: %v", err)
+				http.Error(w, "internal server error", http.StatusInternalServerError)
+				return
+			}
 			http.Redirect(w, r, "/", http.StatusFound)
 			return
 		}
@@ -46,7 +50,9 @@ func (h *handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "template error", http.StatusInternalServerError)
 			return
 		}
-		t.Execute(w, map[string]interface{}{"Error": "Invalid username or password"})
+		if err := t.Execute(w, map[string]interface{}{"Error": "Invalid username or password"}); err != nil {
+			log.Printf("template execute error: %v", err)
+		}
 		return
 	}
 	t, err := h.tmpl("login.html")
@@ -54,7 +60,9 @@ func (h *handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "template error", http.StatusInternalServerError)
 		return
 	}
-	t.Execute(w, nil)
+	if err := t.Execute(w, nil); err != nil {
+		log.Printf("template execute error: %v", err)
+	}
 }
 
 func (h *handler) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -159,9 +167,11 @@ func (h *handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "template error", http.StatusInternalServerError)
 		return
 	}
-	t.Execute(w, map[string]interface{}{
+	if err := t.Execute(w, map[string]interface{}{
 		"Disks": diskInfos,
-	})
+	}); err != nil {
+		log.Printf("template execute error: %v", err)
+	}
 }
 
 func (h *handler) handleSettings(w http.ResponseWriter, r *http.Request) {
@@ -170,12 +180,14 @@ func (h *handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "template error", http.StatusInternalServerError)
 		return
 	}
-	t.Execute(w, map[string]interface{}{
+	if err := t.Execute(w, map[string]interface{}{
 		"Mode":     h.cfg.GetMode(),
 		"Disks":    h.cfg.GetDisks(),
 		"Exclude":  h.cfg.GetExclude(),
 		"Interval": h.cfg.GetInterval(),
-	})
+	}); err != nil {
+		log.Printf("template execute error: %v", err)
+	}
 }
 
 type settingsRequest struct {

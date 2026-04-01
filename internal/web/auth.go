@@ -3,6 +3,7 @@ package web
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -21,9 +22,29 @@ var (
 	sessionStoreMu sync.RWMutex
 )
 
-func createSession(w http.ResponseWriter, username string) {
+func init() {
+	// Periodically clean up expired sessions to prevent unbounded memory growth.
+	go func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			now := time.Now()
+			sessionStoreMu.Lock()
+			for token, data := range sessionStore {
+				if now.After(data.ExpiresAt) {
+					delete(sessionStore, token)
+				}
+			}
+			sessionStoreMu.Unlock()
+		}
+	}()
+}
+
+func createSession(w http.ResponseWriter, username string) error {
 	b := make([]byte, 32)
-	_, _ = rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		return errors.New("failed to generate session token")
+	}
 	token := hex.EncodeToString(b)
 
 	sessionStoreMu.Lock()
@@ -40,6 +61,7 @@ func createSession(w http.ResponseWriter, username string) {
 		HttpOnly: true,
 		Expires:  time.Now().Add(sessionDuration),
 	})
+	return nil
 }
 
 func getSession(r *http.Request) *sessionData {

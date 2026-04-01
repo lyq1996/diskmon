@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"log"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -67,7 +68,10 @@ func (d *DB) GetLatestSmartRecord(disk string) (*SmartRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.CollectedAt, _ = time.Parse(time.RFC3339, collectedAt)
+	r.CollectedAt, err = time.Parse(time.RFC3339, collectedAt)
+	if err != nil {
+		log.Printf("db: failed to parse collected_at %q: %v", collectedAt, err)
+	}
 	return r, nil
 }
 
@@ -88,7 +92,10 @@ func (d *DB) GetSmartRecords(disk string, limit int) ([]*SmartRecord, error) {
 		if err := rows.Scan(&r.ID, &r.Disk, &collectedAt, &r.RawJSON); err != nil {
 			return nil, err
 		}
-		r.CollectedAt, _ = time.Parse(time.RFC3339, collectedAt)
+		r.CollectedAt, err = time.Parse(time.RFC3339, collectedAt)
+		if err != nil {
+			log.Printf("db: failed to parse collected_at %q: %v", collectedAt, err)
+		}
 		records = append(records, r)
 	}
 	return records, rows.Err()

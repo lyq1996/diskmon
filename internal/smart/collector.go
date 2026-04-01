@@ -106,6 +106,9 @@ func (c *Collector) collectDisk(disk string) error {
 		if len(out) == 0 {
 			return err
 		}
+		// smartctl uses non-zero exit codes to signal warnings (e.g. prefail attributes);
+		// if we still got JSON output, store it and log the condition.
+		log.Printf("smartctl exited with error for %s (output still stored): %v", disk, err)
 	}
 	return c.db.InsertSmartRecord(disk, string(out))
 }
