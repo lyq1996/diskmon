@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DiskMon - Dashboard</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f0f2f5; }
+        header { background: #1a1a2e; color: #fff; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; height: 56px; }
+        header h1 { font-size: 1.3rem; }
+        header a { color: #aac4ff; text-decoration: none; font-size: .9rem; }
+        nav { background: #fff; border-bottom: 1px solid #e0e0e0; padding: 0 24px; display: flex; gap: 0; }
+        nav a { display: inline-block; padding: 14px 20px; text-decoration: none; color: #555; font-size: .9rem; border-bottom: 3px solid transparent; transition: all .2s; }
+        nav a.active, nav a:hover { color: #4f8ef7; border-bottom-color: #4f8ef7; }
+        .container { max-width: 1200px; margin: 24px auto; padding: 0 24px; }
+        .toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+        .toolbar h2 { font-size: 1.1rem; color: #333; }
+        .btn { padding: 8px 18px; border-radius: 5px; border: none; cursor: pointer; font-size: .88rem; font-weight: 600; transition: background .2s; }
+        .btn-primary { background: #4f8ef7; color: #fff; }
+        .btn-primary:hover { background: #3a7ae0; }
+        .btn-sm { padding: 5px 12px; font-size: .8rem; }
+        table { width: 100%; background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.08); border-collapse: collapse; overflow: hidden; }
+        th { background: #f8f9fa; padding: 12px 16px; text-align: left; font-size: .82rem; color: #666; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid #e9ecef; }
+        td { padding: 13px 16px; font-size: .9rem; color: #333; border-bottom: 1px solid #f0f0f0; }
+        tr:last-child td { border-bottom: none; }
+        tr:hover td { background: #f8fbff; }
+        .badge { display: inline-block; padding: 3px 8px; border-radius: 4px; font-size: .78rem; font-weight: 600; }
+        .badge-good { background: #d4edda; color: #155724; }
+        .badge-warn { background: #fff3cd; color: #856404; }
+        .badge-unknown { background: #e9ecef; color: #555; }
+        .empty { text-align: center; padding: 48px 0; color: #999; }
+        #status-msg { font-size: .85rem; color: #4f8ef7; margin-left: 10px; display: none; }
+    </style>
+</head>
+<body>
+<header>
+    <h1>&#x1F5A5; DiskMon</h1>
+    <a href="/logout">Logout</a>
+</header>
+<nav>
+    <a href="/" class="active">Dashboard</a>
+    <a href="/settings">Settings</a>
+</nav>
+<div class="container">
+    <div class="toolbar">
+        <h2>Disk Overview</h2>
+        <div>
+            <button class="btn btn-primary" onclick="collectNow()">Collect Now</button>
+            <span id="status-msg">Collecting...</span>
+        </div>
+    </div>
+    {{if .Disks}}
+    <table>
+        <thead>
+            <tr>
+                <th>Disk</th>
+                <th>Model</th>
+                <th>Capacity</th>
+                <th>Temperature</th>
+                <th>Health</th>
+                <th>SMART Status</th>
+                <th>Last Updated</th>
+                <th>Details</th>
+            </tr>
+        </thead>
+        <tbody>
+        {{range .Disks}}
+        <tr>
+            <td><code>{{.Disk}}</code></td>
+            <td>{{if .Model}}{{.Model}}{{else}}<span style="color:#aaa">&#x2014;</span>{{end}}</td>
+            <td>{{if .Capacity}}{{.Capacity}}{{else}}<span style="color:#aaa">&#x2014;</span>{{end}}</td>
+            <td>{{if .Temperature}}{{.Temperature}}{{else}}<span style="color:#aaa">&#x2014;</span>{{end}}</td>
+            <td>
+                {{if eq .Health "Good"}}<span class="badge badge-good">Good</span>
+                {{else if eq .Health "Warning"}}<span class="badge badge-warn">Warning</span>
+                {{else}}<span class="badge badge-unknown">Unknown</span>{{end}}
+            </td>
+            <td>{{if .SmartStatus}}{{.SmartStatus}}{{else}}<span style="color:#aaa">&#x2014;</span>{{end}}</td>
+            <td>{{if .LastUpdated}}<span title="{{.LastUpdated}}">{{.LastUpdated}}</span>{{else}}<span style="color:#aaa">Never</span>{{end}}</td>
+            <td><button class="btn btn-sm btn-primary" onclick="showDetails('{{.Disk}}')">Details</button></td>
+        </tr>
+        {{end}}
+        </tbody>
+    </table>
+    {{else}}
+    <div class="empty">
+        <p>No disks monitored yet. Go to <a href="/settings">Settings</a> to configure disks or click "Collect Now".</p>
+    </div>
+    {{end}}
+</div>
+<script>
+function collectNow() {
+    var msg = document.getElementById('status-msg');
+    msg.style.display = 'inline';
+    fetch('/api/collect', { method: 'POST' })
+        .then(function(r) { return r.json(); })
+        .then(function() { setTimeout(function() { msg.style.display = 'none'; location.reload(); }, 3000); })
+        .catch(function() { msg.textContent = 'Error'; });
+}
+function showDetails(disk) {
+    fetch('/api/smart/' + encodeURIComponent(disk))
+        .then(function(r) { return r.text(); })
+        .then(function(data) {
+            var w = window.open('', '_blank');
+            w.document.write('<pre style="font-family:monospace;padding:20px;white-space:pre-wrap;">' + data + '</pre>');
+        });
+}
+setTimeout(function() { location.reload(); }, 60000);
+</script>
+</body>
+</html>

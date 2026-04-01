@@ -1,0 +1,99 @@
+package db
+
+import (
+	"database/sql"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+type DB struct {
+	conn *sql.DB
+}
+
+type SmartRecord struct {
+	ID          int64
+	Disk        string
+	CollectedAt time.Time
+	RawJSON     string
+}
+
+func New(path string) (*DB, error) {
+	conn, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	d := &DB{conn: conn}
+	if err := d.migrate(); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+func (d *DB) migrate() error {
+	_, err := d.conn.Exec(`
+		CREATE TABLE IF NOT EXISTS smart_records (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			disk TEXT NOT NULL,
+			collected_at DATETIME NOT NULL,
+			raw_json TEXT NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_smart_records_disk ON smart_records(disk);
+		CREATE INDEX IF NOT EXISTS idx_smart_records_collected_at ON smart_records(collected_at);
+	`)
+	return err
+}
+
+func (d *DB) InsertSmartRecord(disk, rawJSON string) error {
+	_, err := d.conn.Exec(
+		`INSERT INTO smart_records (disk, collected_at, raw_json) VALUES (?, ?, ?)`,
+		disk, time.Now().UTC().Format(time.RFC3339), rawJSON,
+	)
+	return err
+}
+
+func (d *DB) GetLatestSmartRecord(disk string) (*SmartRecord, error) {
+	row := d.conn.QueryRow(
+		`SELECT id, disk, collected_at, raw_json FROM smart_records WHERE disk = ? ORDER BY collected_at DESC LIMIT 1`,
+		disk,
+	)
+	r := &SmartRecord{}
+	var collectedAt string
+	err := row.Scan(&r.ID, &r.Disk, &collectedAt, &r.RawJSON)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.CollectedAt, _ = time.Parse(time.RFC3339, collectedAt)
+	return r, nil
+}
+
+func (d *DB) GetSmartRecords(disk string, limit int) ([]*SmartRecord, error) {
+	rows, err := d.conn.Query(
+		`SELECT id, disk, collected_at, raw_json FROM smart_records WHERE disk = ? ORDER BY collected_at DESC LIMIT ?`,
+		disk, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var records []*SmartRecord
+	for rows.Next() {
+		r := &SmartRecord{}
+		var collectedAt string
+		if err := rows.Scan(&r.ID, &r.Disk, &collectedAt, &r.RawJSON); err != nil {
+			return nil, err
+		}
+		r.CollectedAt, _ = time.Parse(time.RFC3339, collectedAt)
+		records = append(records, r)
+	}
+	return records, rows.Err()
+}
+
+func (d *DB) Close() error {
+	return d.conn.Close()
+}
