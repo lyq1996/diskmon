@@ -2,6 +2,7 @@ package smart
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"os/exec"
 	"sync"
@@ -9,27 +10,36 @@ import (
 
 	"github.com/lyq1996/diskmon/internal/config"
 	"github.com/lyq1996/diskmon/internal/db"
+	"github.com/lyq1996/diskmon/internal/notify"
 )
 
 type Collector struct {
 	cfg        *config.Config
 	db         *db.DB
+	notifier   notify.Notifier
 	ctx        context.Context
 	cancel     context.CancelFunc
 	wg         sync.WaitGroup
 	collectCh  chan struct{}
 	reconfigCh chan struct{}
+
+	// lastNotified tracks when a failure notification was last sent per disk
+	// to avoid spamming the webhook on every collection cycle.
+	lastNotifiedMu sync.Mutex
+	lastNotified   map[string]time.Time
 }
 
-func NewCollector(cfg *config.Config, database *db.DB) *Collector {
+func NewCollector(cfg *config.Config, database *db.DB, notifier notify.Notifier) *Collector {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Collector{
-		cfg:        cfg,
-		db:         database,
-		ctx:        ctx,
-		cancel:     cancel,
-		collectCh:  make(chan struct{}, 1),
-		reconfigCh: make(chan struct{}, 1),
+		cfg:          cfg,
+		db:           database,
+		notifier:     notifier,
+		ctx:          ctx,
+		cancel:       cancel,
+		collectCh:    make(chan struct{}, 1),
+		reconfigCh:   make(chan struct{}, 1),
+		lastNotified: make(map[string]time.Time),
 	}
 }
 
@@ -125,5 +135,38 @@ func (c *Collector) collectDisk(entry config.DiskEntry) error {
 	if pruneErr := c.db.PruneOldRecords(entry.Path, keep); pruneErr != nil {
 		log.Printf("failed to prune old records for %s: %v", entry.Path, pruneErr)
 	}
+	c.checkAndNotify(entry.Path, out)
 	return nil
 }
+
+// checkAndNotify inspects the SMART JSON output and fires a notification if
+// smart_status.passed is false.  Notifications are rate-limited to at most
+// once per hour per disk to avoid flooding the webhook on every collection
+// cycle while a disk remains in a failed state.
+func (c *Collector) checkAndNotify(disk string, rawJSON []byte) {
+	var data map[string]interface{}
+	if err := json.Unmarshal(rawJSON, &data); err != nil {
+		return
+	}
+	smartStatus, ok := data["smart_status"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	passed, ok := smartStatus["passed"].(bool)
+	if !ok || passed {
+		return
+	}
+
+	c.lastNotifiedMu.Lock()
+	last := c.lastNotified[disk]
+	if time.Since(last) < time.Hour {
+		c.lastNotifiedMu.Unlock()
+		return
+	}
+	c.lastNotified[disk] = time.Now()
+	c.lastNotifiedMu.Unlock()
+
+	log.Printf("SMART FAILED for %s – sending notification", disk)
+	go c.notifier.NotifyFailed(disk)
+}
+

@@ -24,21 +24,52 @@ var templateFS embed.FS
 
 type handler struct {
 	cfg       *config.Config
-	cfgPath   string
 	db        *db.DB
 	collector *smart.Collector
+	templates map[string]*template.Template
+}
+
+func initTemplates() (map[string]*template.Template, error) {
+	names := []string{"login.html", "dashboard.html", "settings.html"}
+	tmpls := make(map[string]*template.Template, len(names))
+	for _, name := range names {
+		t, err := template.ParseFS(templateFS, "templates/"+name)
+		if err != nil {
+			return nil, fmt.Errorf("parse template %s: %w", name, err)
+		}
+		tmpls[name] = t
+	}
+	return tmpls, nil
 }
 
 func (h *handler) tmpl(name string) (*template.Template, error) {
-	return template.ParseFS(templateFS, "templates/"+name)
+	t, ok := h.templates[name]
+	if !ok {
+		return nil, fmt.Errorf("template %q not found", name)
+	}
+	return t, nil
 }
 
 func (h *handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
+		ip := clientIP(r)
+		if !loginAllowed(ip) {
+			t, err := h.tmpl("login.html")
+			if err != nil {
+				http.Error(w, "template error", http.StatusInternalServerError)
+				return
+			}
+			if err := t.Execute(w, map[string]interface{}{"Error": "Too many failed attempts. Please try again later."}); err != nil {
+				log.Printf("template execute error: %v", err)
+			}
+			return
+		}
+
 		username := r.FormValue("username")
 		password := r.FormValue("password")
 		auth := h.cfg.GetAuth()
 		if username == auth.Username && bcrypt.CompareHashAndPassword([]byte(auth.PasswordHash), []byte(password)) == nil {
+			recordLoginSuccess(ip)
 			if err := createSession(w, username); err != nil {
 				log.Printf("failed to create session: %v", err)
 				http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -47,6 +78,7 @@ func (h *handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/", http.StatusFound)
 			return
 		}
+		recordLoginFailure(ip)
 		t, err := h.tmpl("login.html")
 		if err != nil {
 			http.Error(w, "template error", http.StatusInternalServerError)
@@ -169,6 +201,7 @@ func (h *handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 		"Port":           h.cfg.GetPort(),
 		"Username":       h.cfg.GetAuth().Username,
 		"RetentionCount": h.cfg.GetRetentionCount(),
+		"WebhookURL":     h.cfg.GetNotify().WebhookURL,
 	}); err != nil {
 		log.Printf("template execute error: %v", err)
 	}
@@ -196,13 +229,14 @@ func isValidDiskPath(p string) bool {
 }
 
 // isValidDiskType checks that the smartctl device type contains only safe
-// characters (letters, digits, commas, hyphens) and is within a sane length.
+// characters (letters, digits, commas, hyphens, plus signs, slashes) and is
+// within a sane length.  The slash is needed for types such as areca,N/E.
 func isValidDiskType(t string) bool {
 	if len(t) == 0 || len(t) > 32 {
 		return false
 	}
 	for _, r := range t {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != ',' && r != '-' && r != '+' {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != ',' && r != '-' && r != '+' && r != '/' {
 			return false
 		}
 	}
@@ -216,6 +250,7 @@ type settingsRequest struct {
 	Interval       int                `json:"interval"`
 	Port           int                `json:"port"`
 	RetentionCount int                `json:"retention_count"`
+	WebhookURL     string             `json:"webhook_url"`
 	// Account fields (account update only happens when CurrentPassword is provided)
 	Username        string `json:"username"`
 	CurrentPassword string `json:"current_password"`

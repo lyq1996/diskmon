@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -59,7 +60,6 @@ func createSession(w http.ResponseWriter, username string) error {
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   true,
 		SameSite: http.SameSiteStrictMode,
 		Expires:  time.Now().Add(sessionDuration),
 	})
@@ -98,7 +98,6 @@ func deleteSession(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   true,
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),
@@ -114,3 +113,85 @@ func requireAuth(next http.HandlerFunc) http.HandlerFunc {
 		next(w, r)
 	}
 }
+
+// ─── Brute-force protection ───────────────────────────────────────────────────
+
+const (
+	maxLoginFailures  = 5
+	loginLockDuration = 5 * time.Minute
+)
+
+type ipLoginState struct {
+	failures int
+	lockedAt time.Time
+}
+
+var (
+	loginStateMu sync.Mutex
+	loginState   = make(map[string]*ipLoginState)
+)
+
+func init() {
+	// Periodically clean up stale login state to prevent unbounded memory growth.
+	go func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			now := time.Now()
+			loginStateMu.Lock()
+			for ip, s := range loginState {
+				if !s.lockedAt.IsZero() && now.After(s.lockedAt) {
+					delete(loginState, ip)
+				}
+			}
+			loginStateMu.Unlock()
+		}
+	}()
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// loginAllowed returns false if the IP is currently locked out.
+func loginAllowed(ip string) bool {
+	loginStateMu.Lock()
+	defer loginStateMu.Unlock()
+	s, ok := loginState[ip]
+	if !ok {
+		return true
+	}
+	if !s.lockedAt.IsZero() && time.Now().Before(s.lockedAt) {
+		return false
+	}
+	if !s.lockedAt.IsZero() {
+		// Lockout expired; reset state.
+		delete(loginState, ip)
+	}
+	return true
+}
+
+func recordLoginFailure(ip string) {
+	loginStateMu.Lock()
+	defer loginStateMu.Unlock()
+	s, ok := loginState[ip]
+	if !ok {
+		s = &ipLoginState{}
+		loginState[ip] = s
+	}
+	s.failures++
+	if s.failures >= maxLoginFailures {
+		s.lockedAt = time.Now().Add(loginLockDuration)
+	}
+}
+
+func recordLoginSuccess(ip string) {
+	loginStateMu.Lock()
+	defer loginStateMu.Unlock()
+	delete(loginState, ip)
+}
+

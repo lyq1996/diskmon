@@ -19,6 +19,14 @@ type SmartRecord struct {
 	RawJSON     string
 }
 
+// SmartRecordMeta is a lightweight version of SmartRecord that omits raw_json.
+// Use it wherever only the record identity and timestamp are needed.
+type SmartRecordMeta struct {
+	ID          int64
+	Disk        string
+	CollectedAt time.Time
+}
+
 func New(path string) (*DB, error) {
 	conn, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -101,6 +109,34 @@ func (d *DB) GetSmartRecords(disk string, limit int) ([]*SmartRecord, error) {
 	return records, rows.Err()
 }
 
+// GetSmartRecordsMeta returns id and collected_at for the newest `limit`
+// records of a disk, without loading the (potentially large) raw_json column.
+func (d *DB) GetSmartRecordsMeta(disk string, limit int) ([]*SmartRecordMeta, error) {
+	rows, err := d.conn.Query(
+		`SELECT id, disk, collected_at FROM smart_records WHERE disk = ? ORDER BY collected_at DESC LIMIT ?`,
+		disk, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var records []*SmartRecordMeta
+	for rows.Next() {
+		r := &SmartRecordMeta{}
+		var collectedAt string
+		if err := rows.Scan(&r.ID, &r.Disk, &collectedAt); err != nil {
+			return nil, err
+		}
+		r.CollectedAt, err = time.Parse(time.RFC3339, collectedAt)
+		if err != nil {
+			log.Printf("db: failed to parse collected_at %q: %v", collectedAt, err)
+		}
+		records = append(records, r)
+	}
+	return records, rows.Err()
+}
+
 func (d *DB) GetSmartRecordByID(id int64) (*SmartRecord, error) {
 	row := d.conn.QueryRow(
 		`SELECT id, disk, collected_at, raw_json FROM smart_records WHERE id = ?`,
@@ -127,25 +163,38 @@ func (d *DB) Close() error {
 }
 
 // PruneOldRecords deletes records for a disk beyond the newest `keep` records.
-// To avoid deleting one row per insert, pruning is amortized: it only runs when
-// the record count exceeds keep + batch (batch = max(20, keep/10)), and then
-// deletes all records beyond `keep` in a single statement.
+// To avoid deleting one row per insert, pruning is amortised: it only runs
+// when the record count exceeds keep + batch (batch = max(20, keep/10)), and
+// then deletes all excess in a single statement.
+// The COUNT and DELETE run inside the same transaction to avoid a race between
+// concurrent writers.
 func (d *DB) PruneOldRecords(disk string, keep int) error {
 	batch := keep / 10
 	if batch < 20 {
 		batch = 20
 	}
+
+	tx, err := d.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
 	var count int
-	if err := d.conn.QueryRow(`SELECT COUNT(*) FROM smart_records WHERE disk = ?`, disk).Scan(&count); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM smart_records WHERE disk = ?`, disk).Scan(&count); err != nil {
 		return err
 	}
 	if count <= keep+batch {
 		return nil
 	}
-	_, err := d.conn.Exec(`
+	_, err = tx.Exec(`
 		DELETE FROM smart_records
 		WHERE disk = ? AND id NOT IN (
 			SELECT id FROM smart_records WHERE disk = ? ORDER BY collected_at DESC LIMIT ?
 		)`, disk, disk, keep)
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
+
