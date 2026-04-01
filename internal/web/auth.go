@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 )
@@ -42,16 +41,6 @@ func init() {
 	}()
 }
 
-func isSecureRequest(r *http.Request) bool {
-	if r != nil && r.TLS != nil {
-		return true
-	}
-	if r != nil && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		return true
-	}
-	return false
-}
-
 func createSession(w http.ResponseWriter, r *http.Request, username string) error {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -71,7 +60,7 @@ func createSession(w http.ResponseWriter, r *http.Request, username string) erro
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   isSecureRequest(r),
+		Secure:   true,
 		SameSite: http.SameSiteStrictMode,
 		Expires:  time.Now().Add(sessionDuration),
 	})
@@ -110,7 +99,7 @@ func deleteSession(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   isSecureRequest(r),
+		Secure:   true,
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),
