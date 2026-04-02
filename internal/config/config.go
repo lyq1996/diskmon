@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/lyq1996/diskmon/internal/logx"
 	"gopkg.in/yaml.v3"
@@ -192,10 +193,43 @@ func (c *Config) Save() error {
 		return fmt.Errorf("chmod temp config file: %w", err)
 	}
 	if err := os.Rename(tmpName, c.filePath); err != nil {
+		if isRenameBlockedByMount(err) {
+			logx.Warnf("config: rename blocked by mount path=%s err=%v fallback=direct_write", c.filePath, err)
+			if writeErr := writeConfigDirect(c.filePath, data); writeErr != nil {
+				os.Remove(tmpName)
+				return fmt.Errorf("rename temp config file: %w; fallback direct write: %v", err, writeErr)
+			}
+			os.Remove(tmpName)
+			logx.Infof("config: save done path=%s bytes=%d mode=direct", c.filePath, len(data))
+			return nil
+		}
 		os.Remove(tmpName)
 		return fmt.Errorf("rename temp config file: %w", err)
 	}
 	logx.Infof("config: save done path=%s bytes=%d", c.filePath, len(data))
+	return nil
+}
+
+func isRenameBlockedByMount(err error) bool {
+	return errors.Is(err, syscall.EBUSY) || errors.Is(err, syscall.EXDEV) || errors.Is(err, syscall.EPERM)
+}
+
+func writeConfigDirect(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return fmt.Errorf("open config file: %w", err)
+	}
+	defer f.Close()
+
+	if _, err := f.Write(data); err != nil {
+		return fmt.Errorf("write config file: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("sync config file: %w", err)
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		return fmt.Errorf("chmod config file: %w", err)
+	}
 	return nil
 }
 
