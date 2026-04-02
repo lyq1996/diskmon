@@ -174,6 +174,14 @@
     // Form Submission
     // ============================================================
 
+    function preventNumberWheelChange() {
+        document.querySelectorAll('input[type="number"]').forEach((input) => {
+            input.addEventListener('wheel', (e) => {
+                e.preventDefault();
+            }, { passive: false });
+        });
+    }
+
     window.saveSettings = function() {
         const saveBtn = document.getElementById('save-btn');
         const status = document.getElementById('save-status');
@@ -291,5 +299,6 @@
     };
 
     ensureChannelUIState();
+    preventNumberWheelChange();
 
 })();
