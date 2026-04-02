@@ -4,46 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DiskMon - Settings</title>
-    <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f0f2f5; }
-        header { background: #1a1a2e; color: #fff; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; height: 56px; }
-        header h1 { font-size: 1.3rem; }
-        header a { color: #aac4ff; text-decoration: none; font-size: .9rem; }
-        nav { background: #fff; border-bottom: 1px solid #e0e0e0; padding: 0 24px; display: flex; }
-        nav a { display: inline-block; padding: 14px 20px; text-decoration: none; color: #555; font-size: .9rem; border-bottom: 3px solid transparent; transition: all .2s; }
-        nav a.active, nav a:hover { color: #4f8ef7; border-bottom-color: #4f8ef7; }
-        .container { max-width: 800px; margin: 24px auto; padding: 0 24px; }
-        .card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.08); padding: 24px; margin-bottom: 20px; }
-        .card h3 { font-size: 1rem; margin-bottom: 16px; color: #333; border-bottom: 1px solid #f0f0f0; padding-bottom: 10px; }
-        .form-group { margin-bottom: 16px; }
-        label { display: block; font-size: .88rem; font-weight: 600; color: #444; margin-bottom: 6px; }
-        input[type=number], input[type=text], input[type=password] { padding: 9px 11px; border: 1px solid #ddd; border-radius: 5px; font-size: .95rem; outline: none; transition: border-color .2s; }
-        input:focus { border-color: #4f8ef7; }
-        table { width: 100%; border-collapse: collapse; }
-        th { text-align: left; font-size: .82rem; font-weight: 600; color: #888; padding: 6px 8px; border-bottom: 1px solid #eee; }
-        td { padding: 6px 8px; }
-        td input[type=text] { width: 100%; }
-        .btn { padding: 8px 18px; border-radius: 5px; border: none; cursor: pointer; font-size: .88rem; font-weight: 600; transition: background .2s; }
-        .btn-primary { background: #4f8ef7; color: #fff; }
-        .btn-primary:hover { background: #3a7ae0; }
-        .btn-danger { background: #e74c3c; color: #fff; }
-        .btn-danger:hover { background: #c0392b; }
-        .btn-secondary { background: #e9ecef; color: #333; }
-        .btn-secondary:hover { background: #dee2e6; }
-        .btn-sm { padding: 5px 10px; font-size: .8rem; }
-        #save-status { font-size: .85rem; margin-left: 12px; }
-        @media (max-width: 600px) {
-            .container { padding: 0 12px; }
-            .card { padding: 16px; }
-            input[type=number], input[type=text], input[type=password] { width: 100%; }
-            table, thead, tbody, th, td, tr { display: block; }
-            thead tr { display: none; }
-            td { padding: 4px 0; }
-            td input[type=text] { width: 100%; }
-            td:last-child { text-align: right; margin-top: 4px; }
-        }
-    </style>
+    <link rel="stylesheet" href="/static/theme.css">
+    <link rel="stylesheet" href="/static/settings.css">
 </head>
 <body>
 <header>
@@ -91,19 +53,84 @@
     </div>
 
     <div class="card">
-        <h3>Server Port</h3>
+        <h3>Server</h3>
+        <div class="form-group">
+            <label for="host">Listen IP (Host) <span style="font-weight:400;color:#999">(leave blank for all interfaces)</span></label>
+            <input type="text" id="host" value="{{.Host}}" placeholder="0.0.0.0">
+        </div>
+        <div class="form-group">
+            <label for="logging-path">Log File Path</label>
+            <input type="text" id="logging-path" value="{{.LogPath}}" placeholder="./logs/diskmon.log">
+        </div>
         <div class="form-group">
             <label for="port">Port</label>
             <input type="number" id="port" value="{{.Port}}" min="1" max="65535" step="1">
-            <div style="margin-top:8px;font-size:.85rem;color:#c0392b;font-weight:600;">⚠ Port change requires service restart to take effect.</div>
+            <div style="margin-top:8px;font-size:.85rem;color:#c0392b;font-weight:600;">⚠ Server changes require service restart to take effect.</div>
         </div>
     </div>
 
     <div class="card">
-        <h3>Notifications</h3>
-        <div class="form-group">
-            <label for="webhook-url">Failure Webhook URL <span style="font-weight:400;color:#999">(optional, http/https)</span></label>
-            <input type="text" id="webhook-url" value="{{.WebhookURL}}" placeholder="https://example.com/disk-alert" style="width:100%;">
+        <h3>Message Channels</h3>
+        <table id="channel-table">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Type</th>
+                    <th>Enabled</th>
+                    <th>Config</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {{if .NotifyChannels}}
+                {{range .NotifyChannels}}
+                <tr class="channel-row" data-type="{{.Type}}">
+                    <td>
+                        <input type="hidden" class="channel-id" value="{{.ID}}">
+                        <input type="text" class="channel-name" value="{{.Name}}" placeholder="Ops Channel">
+                    </td>
+                    <td>
+                        <select class="channel-type" onchange="onChannelTypeChange(this)">
+                            <option value="webhook" {{if eq .Type "webhook"}}selected{{end}}>Webhook</option>
+                            <option value="wecom_app" {{if eq .Type "wecom_app"}}selected{{end}}>WeCom App</option>
+                        </select>
+                    </td>
+                    <td>
+                        <input type="checkbox" class="channel-enabled" {{if .Enabled}}checked{{end}}>
+                    </td>
+                    <td>
+                        <div class="channel-config webhook-config">
+                            <input type="text" class="channel-webhook-url" value="{{.Config.Webhook.URL}}" placeholder="https://example.com/disk-alert">
+                        </div>
+                        <div class="channel-config wecom-config">
+                            <input type="text" class="channel-wecom-corp-id" value="{{.Config.WeComApp.CorpID}}" placeholder="CorpID">
+                            <input type="number" class="channel-wecom-agent-id" value="{{.Config.WeComApp.AgentID}}" placeholder="AgentID" min="1" step="1">
+                            <input type="text" class="channel-wecom-secret" value="{{.Config.WeComApp.Secret}}" placeholder="Secret">
+                            <input type="text" class="channel-wecom-to-user" value="{{.Config.WeComApp.ToUser}}" placeholder="ToUser, e.g. @all">
+                            <input type="text" class="channel-wecom-to-party" value="{{.Config.WeComApp.ToParty}}" placeholder="ToParty (optional)">
+                            <input type="text" class="channel-wecom-to-tag" value="{{.Config.WeComApp.ToTag}}" placeholder="ToTag (optional)">
+                            <select class="channel-wecom-msg-type">
+                                <option value="text" {{if eq .Config.WeComApp.MsgType "text"}}selected{{end}}>text</option>
+                                <option value="markdown" {{if eq .Config.WeComApp.MsgType "markdown"}}selected{{end}}>markdown</option>
+                            </select>
+                        </div>
+                    </td>
+                    <td>
+                        <button class="btn btn-secondary btn-sm" type="button" onclick="testChannel(this)">Test</button>
+                        <button class="btn btn-danger btn-sm" type="button" onclick="removeChannelRow(this)">Remove</button>
+                    </td>
+                </tr>
+                {{end}}
+                {{else}}
+                <tr>
+                    <td colspan="5" class="hint-text" style="padding:12px 8px;">No channels configured yet. Click "+ Add Channel" to create one.</td>
+                </tr>
+                {{end}}
+            </tbody>
+        </table>
+        <div style="margin-top:10px;display:flex;align-items:center;gap:10px;">
+            <button class="btn btn-secondary btn-sm" type="button" onclick="addChannelRow()">+ Add Channel</button>
+            <span id="channel-test-status" class="hint-text"></span>
         </div>
     </div>
 
@@ -114,106 +141,20 @@
             <input type="text" id="new-username" value="{{.Username}}" autocomplete="username">
         </div>
         <div class="form-group">
-            <label for="current-password">Current Password <span style="font-weight:400;color:#999">(required to update account)</span></label>
-            <input type="password" id="current-password" placeholder="Leave blank to skip account changes" autocomplete="current-password">
+            <label for="current-password">Current Password </label>
+            <input type="password" id="current-password" autocomplete="current-password">
         </div>
         <div class="form-group">
-            <label for="new-password">New Password <span style="font-weight:400;color:#999">(leave blank to keep current)</span></label>
-            <input type="password" id="new-password" placeholder="New password" autocomplete="new-password">
+            <label for="new-password">New Password </label>
+            <input type="password" id="new-password" autocomplete="new-password">
         </div>
     </div>
 
     <div style="margin-bottom:24px">
-        <button class="btn btn-primary" onclick="saveSettings()">Save Settings</button>
-        <span id="save-status"></span>
+        <button class="btn btn-primary" onclick="saveSettings()" id="save-btn" type="button">Save Settings</button>
+        <span id="save-status" role="status" aria-live="polite"></span>
     </div>
 </div>
-<script>
-function addRow() {
-    var tbody = document.querySelector('#disk-table tbody');
-    var tr = document.createElement('tr');
-    tr.innerHTML = '<td><input type="text" class="disk-path" placeholder="/dev/sda"></td>' +
-                   '<td><input type="text" class="disk-type" placeholder="sat / nvme / scsi"></td>' +
-                   '<td><button class="btn btn-danger btn-sm" onclick="removeRow(this)">Remove</button></td>';
-    tbody.appendChild(tr);
-}
-function removeRow(btn) {
-    btn.closest('tr').remove();
-}
-function saveSettings() {
-    var rows = document.querySelectorAll('#disk-table tbody tr');
-    var disks = [];
-    rows.forEach(function(tr) {
-        var path = tr.querySelector('.disk-path').value.trim();
-        var type = tr.querySelector('.disk-type').value.trim();
-        if (path) {
-            disks.push({ path: path, type: type });
-        }
-    });
-    var interval = parseInt(document.getElementById('interval').value);
-    var retention = parseInt(document.getElementById('retention').value);
-    var port = parseInt(document.getElementById('port').value);
-    var username = document.getElementById('new-username').value.trim();
-    var currentPwd = document.getElementById('current-password').value;
-    var newPwd = document.getElementById('new-password').value;
-    var webhookURL = document.getElementById('webhook-url').value.trim();
-    var status = document.getElementById('save-status');
-
-    // Client-side validation
-    if (!interval || interval < 60) {
-        status.style.color = '#e74c3c';
-        status.textContent = 'Interval must be at least 60 seconds.';
-        return;
-    }
-    if (!retention || retention < 10) {
-        status.style.color = '#e74c3c';
-        status.textContent = 'Max records must be at least 10.';
-        return;
-    }
-    if (!port || port < 1 || port > 65535) {
-        status.style.color = '#e74c3c';
-        status.textContent = 'Port must be between 1 and 65535.';
-        return;
-    }
-    if (currentPwd && newPwd && newPwd.length < 8) {
-        status.style.color = '#e74c3c';
-        status.textContent = 'New password must be at least 8 characters.';
-        return;
-    }
-
-    status.style.color = '#999';
-    status.textContent = 'Saving\u2026';
-
-    var body = { disks: disks, interval: interval, port: port, retention_count: retention, webhook_url: webhookURL };
-    if (currentPwd) {
-        body.username = username;
-        body.current_password = currentPwd;
-        body.new_password = newPwd;
-    }
-
-    fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-    }).then(function(r) {
-        return r.json().then(function(data) {
-            if (!r.ok) throw new Error((data.error && data.error.message) || 'Error saving settings');
-            return data;
-        });
-    }).then(function(data) {
-        status.style.color = '#27ae60';
-        if (data.data && data.data.session_invalidated) {
-            status.textContent = 'Saved! Redirecting to login\u2026';
-            setTimeout(function() { window.location.href = '/login'; }, 1500);
-        } else {
-            status.textContent = 'Saved!';
-            setTimeout(function() { status.textContent = ''; }, 3000);
-        }
-    }).catch(function(e) {
-        status.style.color = '#e74c3c';
-        status.textContent = e.message || 'Error saving!';
-    });
-}
-</script>
+    <script src="/static/settings.js" defer></script>
 </body>
 </html>

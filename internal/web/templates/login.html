@@ -4,32 +4,20 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DiskMon - Login</title>
-    <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f0f2f5; display: flex; align-items: center; justify-content: center; min-height: 100vh; }
-        .login-card { background: #fff; border-radius: 8px; box-shadow: 0 2px 16px rgba(0,0,0,.12); padding: 40px 36px; width: 360px; }
-        h1 { font-size: 1.6rem; color: #1a1a2e; margin-bottom: 8px; }
-        p.subtitle { color: #666; margin-bottom: 24px; font-size: .9rem; }
-        .form-group { margin-bottom: 16px; }
-        label { display: block; font-size: .85rem; font-weight: 600; color: #333; margin-bottom: 6px; }
-        input[type=text], input[type=password] { width: 100%; padding: 10px 12px; border: 1px solid #ddd; border-radius: 5px; font-size: 1rem; outline: none; transition: border-color .2s; }
-        input:focus { border-color: #4f8ef7; }
-        .btn { width: 100%; padding: 11px; background: #4f8ef7; color: #fff; border: none; border-radius: 5px; font-size: 1rem; font-weight: 600; cursor: pointer; margin-top: 8px; transition: background .2s; }
-        .btn:hover { background: #3a7ae0; }
-        .error { background: #fff0f0; border: 1px solid #f5c6cb; color: #c0392b; padding: 10px 12px; border-radius: 5px; font-size: .88rem; margin-bottom: 16px; }
-    </style>
+    <link rel="stylesheet" href="/static/theme.css">
+    <link rel="stylesheet" href="/static/login.css">
 </head>
 <body>
     <div class="login-card">
         <h1>&#x1F5A5; DiskMon</h1>
         <p class="subtitle">Disk health monitoring</p>
         {{if .Error}}
-        <div class="error">{{.Error}}</div>
+        <div class="error" role="alert">{{.Error}}</div>
         {{end}}
         <form method="POST" action="/login">
             <div class="form-group">
                 <label for="username">Username</label>
-                <input type="text" id="username" name="username" required autocomplete="username">
+                <input type="text" id="username" name="username" required autocomplete="username" autofocus>
             </div>
             <div class="form-group">
                 <label for="password">Password</label>
@@ -37,6 +25,7 @@
             </div>
             <button type="submit" class="btn">Sign In</button>
         </form>
+        <p class="footnote">Monitoring SMART health, history, and alerts from a single control plane.</p>
     </div>
 </body>
 </html>

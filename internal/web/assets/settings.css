@@ -1,0 +1,196 @@
+/* Settings Page Styles */
+
+.card { 
+    background: var(--panel); 
+    border-radius: var(--radius); 
+    box-shadow: var(--shadow); 
+    padding: 24px; 
+    margin-bottom: 20px; 
+    border: 1px solid rgba(223, 229, 239, .9); 
+}
+
+.card h3 { 
+    font-size: 1rem; 
+    margin-bottom: 16px; 
+    color: var(--text); 
+    border-bottom: 1px solid var(--line); 
+    padding-bottom: 10px; 
+    letter-spacing: .01em; 
+}
+
+.form-group { 
+    margin-bottom: 16px; 
+}
+
+label { 
+    display: block; 
+    font-size: .82rem; 
+    font-weight: 700; 
+    color: #344055; 
+    margin-bottom: 7px; 
+    text-transform: uppercase; 
+    letter-spacing: .02em; 
+}
+
+input[type=number], 
+input[type=text], 
+input[type=password] { 
+    padding: 10px 12px; 
+    border: 1px solid #d8dfea; 
+    border-radius: 10px; 
+    font-size: .95rem; 
+    color: var(--text); 
+    background: rgba(255, 255, 255, .92); 
+    outline: none; 
+    transition: border-color .2s, box-shadow .2s; 
+    width: 100%;
+}
+
+select {
+    padding: 10px 12px;
+    border: 1px solid #d8dfea;
+    border-radius: 10px;
+    font-size: .95rem;
+    color: var(--text);
+    background: rgba(255, 255, 255, .92);
+    width: 100%;
+}
+
+input:focus { 
+    border-color: rgba(63, 120, 224, .8); 
+    box-shadow: 0 0 0 4px rgba(63, 120, 224, .14); 
+}
+
+select:focus {
+    border-color: rgba(63, 120, 224, .8);
+    box-shadow: 0 0 0 4px rgba(63, 120, 224, .14);
+}
+
+table { 
+    width: 100%; 
+    border-collapse: collapse; 
+}
+
+th { 
+    text-align: left; 
+    font-size: .78rem; 
+    font-weight: 800; 
+    color: #5f6b82; 
+    padding: 6px 8px; 
+    border-bottom: 1px solid var(--line); 
+    text-transform: uppercase; 
+    letter-spacing: .05em; 
+}
+
+td { 
+    padding: 6px 8px; 
+}
+
+td input[type=text] { 
+    width: 100%; 
+}
+
+.channel-config {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+}
+
+.wecom-config {
+    margin-top: 8px;
+}
+
+.channel-row[data-type='webhook'] .wecom-config {
+    display: none;
+}
+
+.channel-row[data-type='wecom_app'] .webhook-config {
+    display: none;
+}
+
+.btn-danger { 
+    background: #e74c3c; 
+    color: #fff; 
+    transition: background .2s;
+}
+
+.btn-danger:hover { 
+    background: #c0392b; 
+}
+
+.btn-secondary { 
+    background: #e9eef5; 
+    color: var(--text); 
+    transition: background .2s;
+}
+
+.btn-secondary:hover { 
+    background: #dde5f0; 
+}
+
+#save-status { 
+    font-size: .85rem; 
+    margin-left: 12px; 
+    min-height: 1em; 
+}
+
+.save-status-loading::after {
+    content: "";
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-left: 8px;
+    border-radius: 50%;
+    border: 2px solid rgba(63, 120, 224, .2);
+    border-top-color: var(--primary);
+    vertical-align: -1px;
+    animation: spin 1s linear infinite;
+}
+
+.warning-msg {
+    margin-top: 8px;
+    font-size: .85rem;
+    color: #c0392b;
+    font-weight: 600;
+}
+
+.hint-text {
+    font-weight: 400;
+    color: #999;
+    font-size: .85rem;
+}
+
+@media (max-width: 600px) {
+    .container { 
+        padding: 0 12px 36px; 
+    }
+    .card { 
+        padding: 16px; 
+    }
+    input[type=number], 
+    input[type=text], 
+    input[type=password] { 
+        width: 100%; 
+    }
+    table, 
+    thead, 
+    tbody, 
+    th, 
+    td, 
+    tr { 
+        display: block; 
+    }
+    thead tr { 
+        display: none; 
+    }
+    td { 
+        padding: 4px 0; 
+    }
+    td input[type=text] { 
+        width: 100%; 
+    }
+    td:last-child { 
+        text-align: right; 
+        margin-top: 4px; 
+    }
+}

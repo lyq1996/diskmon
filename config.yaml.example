@@ -1,3 +1,4 @@
+host: 0.0.0.0
 port: 8080
 interval: 3600
 disks:
@@ -5,5 +6,29 @@ disks:
     type: sat
 db_path: data/diskmon.db
 auth:
-  username: admin
-  password_hash: "$2a$10$UHjsPkpWoqwd2QrFBbwOueEcdGDFFULehn6B2G.9gVrjijku2KPo."
+    username: admin
+    password_hash: $2a$10$zOsiOeSVAeiX6nNisZLtDeKCrMw.9/rwWceHgpm0AMZo6KjYVF3t.
+retention_count: 500
+logging:
+  level: info # debug | info | warn | error
+  path: /tmp/diskmon.log
+notify:
+  channels:
+    - id: default-webhook
+      name: Default Webhook
+      type: webhook
+      enabled: false
+      config:
+        webhook:
+          url: https://example.com/disk-alert
+    - id: ops-wecom
+      name: Ops WeCom App
+      type: wecom_app
+      enabled: false
+      config:
+        wecom_app:
+          corp_id: wwxxxxxxxxxxxxxxxx
+          agent_id: 1000002
+          secret: your-wecom-app-secret
+          to_user: "@all"
+          msg_type: text

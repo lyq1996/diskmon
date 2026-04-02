@@ -1,15 +1,15 @@
 package notify
 
 import (
-	"bytes"
-	"encoding/json"
-	"log"
-	"net/http"
+	"context"
+	"fmt"
 	"time"
+
+	"github.com/lyq1996/diskmon/internal/config"
+	"github.com/lyq1996/diskmon/internal/logx"
 )
 
-// Notifier is implemented by anything that can alert when a disk SMART check
-// fails.
+// Notifier is implemented by anything that can alert when a disk SMART check fails.
 type Notifier interface {
 	NotifyFailed(disk string)
 	NotifyRecovered(disk string)
@@ -18,55 +18,82 @@ type Notifier interface {
 // Noop silently discards all notifications.
 type Noop struct{}
 
-func (Noop) NotifyFailed(string) {}
+func (Noop) NotifyFailed(string)    {}
 func (Noop) NotifyRecovered(string) {}
 
-type webhookPayload struct {
-	Disk        string `json:"disk"`
-	Status      string `json:"status"`
-	CollectedAt string `json:"collected_at"`
+type DynamicNotifier struct {
+	dispatcher *Dispatcher
 }
 
-var webhookClient = &http.Client{Timeout: 10 * time.Second}
-
-// WebhookNotifier POSTs a JSON payload to the URL returned by GetURL on each
-// failure.  GetURL is called on every invocation so that runtime config
-// changes (e.g. the user updating the webhook URL in Settings) take effect
-// immediately without restarting the process.
-type WebhookNotifier struct {
-	GetURL func() string
+func NewDynamicNotifier(getNotify func() config.Notify) *DynamicNotifier {
+	return &DynamicNotifier{
+		dispatcher: NewDispatcher(getNotify),
+	}
 }
 
-func (n *WebhookNotifier) NotifyFailed(disk string) {
-	n.notify(disk, "FAILED")
-}
-
-func (n *WebhookNotifier) NotifyRecovered(disk string) {
-	n.notify(disk, "RECOVERED")
-}
-
-func (n *WebhookNotifier) notify(disk, status string) {
-	url := n.GetURL()
-	if url == "" {
+func (n *DynamicNotifier) NotifyFailed(disk string) {
+	if n == nil || n.dispatcher == nil {
+		logx.Warnf("notify: NotifyFailed ignored dispatcher_not_ready disk=%s", disk)
 		return
 	}
-	p := webhookPayload{
-		Disk:        disk,
-		Status:      status,
-		CollectedAt: time.Now().UTC().Format(time.RFC3339),
+	logx.Warnf("notify: NotifyFailed enqueue disk=%s", disk)
+	n.dispatcher.DispatchAsync(context.Background(), Message{
+		Disk:       disk,
+		Status:     "FAILED",
+		Title:      "Disk SMART Alert",
+		Body:       fmt.Sprintf("Disk %s reported SMART failure", disk),
+		OccurredAt: time.Now().UTC(),
+	})
+}
+
+func (n *DynamicNotifier) NotifyRecovered(disk string) {
+	if n == nil || n.dispatcher == nil {
+		logx.Warnf("notify: NotifyRecovered ignored dispatcher_not_ready disk=%s", disk)
+		return
 	}
-	data, err := json.Marshal(p)
+	logx.Infof("notify: NotifyRecovered enqueue disk=%s", disk)
+	n.dispatcher.DispatchAsync(context.Background(), Message{
+		Disk:       disk,
+		Status:     "RECOVERED",
+		Title:      "Disk SMART Recovered",
+		Body:       fmt.Sprintf("Disk %s SMART status recovered", disk),
+		OccurredAt: time.Now().UTC(),
+	})
+}
+
+// BuildSenders validates and constructs enabled channel senders.
+func BuildSenders(channels []config.NotifyChannel) ([]Sender, error) {
+	return NewFactory().Build(channels)
+}
+
+// SendTestChannel sends a one-shot verification message to a single channel.
+func SendTestChannel(ch config.NotifyChannel) error {
+	if !ch.Enabled {
+		ch.Enabled = true
+	}
+	logx.Infof("notify: SendTestChannel start id=%s name=%s type=%s enabled=%v", ch.ID, ch.Name, ch.Type, ch.Enabled)
+	senders, err := BuildSenders([]config.NotifyChannel{ch})
 	if err != nil {
-		log.Printf("notify: marshal error: %v", err)
-		return
+		logx.Warnf("notify: SendTestChannel build failed id=%s type=%s err=%v", ch.ID, ch.Type, err)
+		return err
 	}
-	resp, err := webhookClient.Post(url, "application/json", bytes.NewReader(data))
+	if len(senders) == 0 {
+		logx.Warnf("notify: SendTestChannel no active sender id=%s name=%s", ch.ID, ch.Name)
+		return fmt.Errorf("no active sender for channel %q", ch.Name)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	err = senders[0].Send(ctx, Message{
+		Disk:       "test-disk",
+		Status:     "TEST",
+		Title:      "DiskMon Test Message",
+		Body:       "This is a test message from DiskMon channel verification.",
+		OccurredAt: time.Now().UTC(),
+	})
 	if err != nil {
-		log.Printf("notify: webhook POST to %s failed: %v", url, err)
-		return
+		logx.Warnf("notify: SendTestChannel failed id=%s type=%s err=%v", ch.ID, ch.Type, err)
+		return err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		log.Printf("notify: webhook %s returned status %d", url, resp.StatusCode)
-	}
+	logx.Infof("notify: SendTestChannel done id=%s type=%s", ch.ID, ch.Type)
+	return nil
 }

@@ -2,15 +2,16 @@ package main
 
 import (
 	"context"
-	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/lyq1996/diskmon/internal/config"
 	"github.com/lyq1996/diskmon/internal/db"
+	"github.com/lyq1996/diskmon/internal/logx"
 	"github.com/lyq1996/diskmon/internal/notify"
 	"github.com/lyq1996/diskmon/internal/smart"
 	"github.com/lyq1996/diskmon/internal/web"
@@ -22,48 +23,48 @@ func main() {
 		cfgPath = os.Args[1]
 	}
 
+	if _, err := exec.LookPath("smartctl"); err != nil {
+		logx.Warnf("main: smartctl command not found in PATH, SMART checks may fail")
+	}
+
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
-		log.Fatalf("failed to load config: %v", err)
+		logx.Fatalf("main: failed to load config: %v", err)
 	}
+	if err := logx.Init(cfg.GetLogLevel(), cfg.GetLogPath()); err != nil {
+		logx.Fatalf("main: failed to initialize logger: %v", err)
+	}
+	logx.Infof("main: startup config=%s log_level=%s log_path=%s", cfgPath, cfg.GetLogLevel(), cfg.GetLogPath())
 	if err := cfg.ValidateAuth(); err != nil {
-		log.Fatalf("invalid auth config: %v", err)
+		logx.Fatalf("main: invalid auth config: %v", err)
 	}
 
 	database, err := db.New(cfg.DBPath)
 	if err != nil {
-		log.Fatalf("failed to open database: %v", err)
+		logx.Fatalf("main: failed to open database: %v", err)
 	}
 	defer database.Close()
 
-	notifier := notify.Notifier(notify.Noop{})
-	if cfg.GetNotify().WebhookURL != "" {
-		notifier = &notify.WebhookNotifier{
-			GetURL: func() string {
-				return cfg.GetNotify().WebhookURL
-			},
-		}
-	}
-	collector := smart.NewCollector(cfg, database, notifier)
+	collector := smart.NewCollector(cfg, database, notify.NewDynamicNotifier(cfg.GetNotify))
 	collector.Start()
 	defer collector.Stop()
 
 	srv := web.NewServer(cfg, database, collector)
-	log.Printf("Starting diskmon on :%d", cfg.Port)
+	logx.Infof("main: starting diskmon on %s:%d", cfg.GetHost(), cfg.GetPort())
 
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Printf("HTTP server stopped: %v", err)
+			logx.Errorf("main: HTTP server stopped unexpectedly: %v", err)
 		}
 	}()
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
-	log.Println("Shutting down...")
+	logx.Infof("main: shutting down")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
-		log.Printf("graceful shutdown failed: %v", err)
+		logx.Errorf("main: graceful shutdown failed: %v", err)
 	}
 }

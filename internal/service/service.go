@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"strconv"
 	"strings"
 	"unicode"
@@ -15,6 +14,8 @@ import (
 
 	"github.com/lyq1996/diskmon/internal/config"
 	"github.com/lyq1996/diskmon/internal/db"
+	"github.com/lyq1996/diskmon/internal/logx"
+	"github.com/lyq1996/diskmon/internal/notify"
 )
 
 type ConfigStore interface {
@@ -22,12 +23,16 @@ type ConfigStore interface {
 	SetAuth(config.Auth)
 	GetDiskEntries() []config.DiskEntry
 	SetDiskEntries([]config.DiskEntry)
+	GetLogPath() string
 	GetInterval() int
 	GetPort() int
+	GetHost() string
 	GetRetentionCount() int
 	GetNotify() config.Notify
+	SetLogPath(string)
 	SetInterval(int)
 	SetPort(int)
+	SetHost(string)
 	SetRetentionCount(int)
 	SetNotify(config.Notify)
 	Save() error
@@ -62,14 +67,16 @@ func New(cfg ConfigStore, database SmartStore, collector Collector) *Service {
 }
 
 type SettingsRequest struct {
-	Disks           []config.DiskEntry `json:"disks"`
-	Interval        int                `json:"interval"`
-	Port            int                `json:"port"`
-	RetentionCount  int                `json:"retention_count"`
-	WebhookURL      string             `json:"webhook_url"`
-	Username        string             `json:"username"`
-	CurrentPassword string             `json:"current_password"`
-	NewPassword     string             `json:"new_password"`
+	Disks           []config.DiskEntry     `json:"disks"`
+	Interval        int                    `json:"interval"`
+	Port            int                    `json:"port"`
+	Host            *string                `json:"host"`
+	LoggingPath     *string                `json:"logging_path"`
+	RetentionCount  int                    `json:"retention_count"`
+	NotifyChannels  []config.NotifyChannel `json:"notify_channels"`
+	Username        string                 `json:"username"`
+	CurrentPassword string                 `json:"current_password"`
+	NewPassword     string                 `json:"new_password"`
 }
 
 func DecodeSettingsRequest(data []byte) (SettingsRequest, error) {
@@ -77,13 +84,17 @@ func DecodeSettingsRequest(data []byte) (SettingsRequest, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
+		logx.Warnf("service: DecodeSettingsRequest decode failed err=%v", err)
 		return SettingsRequest{}, err
 	}
 	if err := dec.Decode(&struct{}{}); err == nil {
+		logx.Warnf("service: DecodeSettingsRequest trailing JSON tokens found")
 		return SettingsRequest{}, errors.New("invalid JSON")
 	} else if err != io.EOF {
+		logx.Warnf("service: DecodeSettingsRequest decode tail failed err=%v", err)
 		return SettingsRequest{}, err
 	}
+	logx.Debugf("service: DecodeSettingsRequest ok disks=%d notify_channels=%d", len(req.Disks), len(req.NotifyChannels))
 	return req, nil
 }
 
@@ -100,13 +111,13 @@ type UpdateSettingsResult struct {
 }
 
 type SmartRecordMeta struct {
-	ID          int64
-	CollectedAt string
+	ID          int64  `json:"id"`
+	CollectedAt string `json:"collected_at"`
 }
 
 type SmartTrendPoint struct {
-	CollectedAt string
-	Value       float64
+	CollectedAt string  `json:"collected_at"`
+	Value       float64 `json:"value"`
 }
 
 type SmartTrendResult struct {
@@ -117,6 +128,7 @@ type SmartTrendResult struct {
 }
 
 func (s *Service) UpdateSettings(req SettingsRequest) (*UpdateSettingsResult, *ServiceError) {
+	logx.Infof("service: UpdateSettings start disks=%d interval=%d port=%d retention=%d notify_channels=%d", len(req.Disks), req.Interval, req.Port, req.RetentionCount, len(req.NotifyChannels))
 	newInterval := req.Interval
 	if newInterval == 0 {
 		newInterval = s.cfg.GetInterval()
@@ -125,43 +137,59 @@ func (s *Service) UpdateSettings(req SettingsRequest) (*UpdateSettingsResult, *S
 	if newPort == 0 {
 		newPort = s.cfg.GetPort()
 	}
+	newHost := s.cfg.GetHost()
+	if req.Host != nil {
+		newHost = *req.Host
+	}
 	newRetention := req.RetentionCount
 	if newRetention == 0 {
 		newRetention = s.cfg.GetRetentionCount()
 	}
-	newWebhookURL := req.WebhookURL
-	if req.WebhookURL == "" {
-		newWebhookURL = s.cfg.GetNotify().WebhookURL
+	newLogPath := s.cfg.GetLogPath()
+	if req.LoggingPath != nil {
+		newLogPath = strings.TrimSpace(*req.LoggingPath)
+	}
+	newNotify := s.cfg.GetNotify()
+	if req.NotifyChannels != nil {
+		newNotify.Channels = req.NotifyChannels
 	}
 
 	if newInterval < 60 || newInterval > 365*24*3600 {
+		logx.Warnf("service: UpdateSettings invalid interval=%d", newInterval)
 		return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "interval must be between 60 and 31536000 seconds", HTTPStatus: 400}
 	}
 	if newRetention < 10 || newRetention > 100000 {
+		logx.Warnf("service: UpdateSettings invalid retention_count=%d", newRetention)
 		return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "retention_count must be between 10 and 100000", HTTPStatus: 400}
 	}
 	if newPort < 1 || newPort > 65535 {
+		logx.Warnf("service: UpdateSettings invalid port=%d", newPort)
 		return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "port must be between 1 and 65535", HTTPStatus: 400}
+	}
+	if strings.TrimSpace(newLogPath) == "" {
+		logx.Warnf("service: UpdateSettings invalid logging_path empty")
+		return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "logging_path cannot be empty", HTTPStatus: 400}
 	}
 	for _, d := range req.Disks {
 		if !isValidDiskPath(d.Path) {
+			logx.Warnf("service: UpdateSettings invalid disk path=%q", d.Path)
 			return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: fmt.Sprintf("invalid disk path: %q", d.Path), HTTPStatus: 400}
 		}
 		if d.Type != "" && !isValidDiskType(d.Type) {
+			logx.Warnf("service: UpdateSettings invalid disk type=%q path=%q", d.Type, d.Path)
 			return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: fmt.Sprintf("invalid disk type: %q", d.Type), HTTPStatus: 400}
 		}
 	}
-	if newWebhookURL != "" {
-		u, err := url.ParseRequestURI(newWebhookURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "webhook_url must be a valid http/https URL", HTTPStatus: 400}
-		}
+	if _, err := notify.BuildSenders(newNotify.Channels); err != nil {
+		logx.Warnf("service: UpdateSettings notify validation failed err=%v", err)
+		return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: err.Error(), HTTPStatus: 400}
 	}
 
 	sessionInvalidated := false
 	if req.CurrentPassword != "" {
 		auth := s.cfg.GetAuth()
 		if bcrypt.CompareHashAndPassword([]byte(auth.PasswordHash), []byte(req.CurrentPassword)) != nil {
+			logx.Warnf("service: UpdateSettings current password mismatch user=%s", auth.Username)
 			return nil, &ServiceError{Code: "UNAUTHENTICATED", Message: "current password is incorrect", HTTPStatus: 401}
 		}
 		newUsername := req.Username
@@ -169,21 +197,25 @@ func (s *Service) UpdateSettings(req SettingsRequest) (*UpdateSettingsResult, *S
 			newUsername = auth.Username
 		}
 		if len(newUsername) < 1 || len(newUsername) > 64 {
+			logx.Warnf("service: UpdateSettings invalid username length=%d", len(newUsername))
 			return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "username must be between 1 and 64 characters", HTTPStatus: 400}
 		}
 		for _, ch := range newUsername {
 			if unicode.IsControl(ch) {
+				logx.Warnf("service: UpdateSettings invalid username contains control characters")
 				return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "username contains invalid characters", HTTPStatus: 400}
 			}
 		}
 		newAuth := auth
 		newAuth.Username = newUsername
 		if req.NewPassword != "" {
-			if len(req.NewPassword) < 8 {
-				return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "new password must be at least 8 characters", HTTPStatus: 400}
+			if len(req.NewPassword) < 6 {
+				logx.Warnf("service: UpdateSettings invalid new password length=%d", len(req.NewPassword))
+				return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "new password must be at least 6 characters", HTTPStatus: 400}
 			}
 			hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
 			if err != nil {
+				logx.Errorf("service: UpdateSettings password hash failed err=%v", err)
 				return nil, &ServiceError{Code: "INTERNAL", Message: "internal server error", HTTPStatus: 500}
 			}
 			newAuth.PasswordHash = string(hash)
@@ -210,10 +242,13 @@ func (s *Service) UpdateSettings(req SettingsRequest) (*UpdateSettingsResult, *S
 	}
 	s.cfg.SetInterval(newInterval)
 	s.cfg.SetPort(newPort)
+	s.cfg.SetHost(newHost)
+	s.cfg.SetLogPath(newLogPath)
 	s.cfg.SetRetentionCount(newRetention)
-	s.cfg.SetNotify(config.Notify{WebhookURL: newWebhookURL})
+	s.cfg.SetNotify(newNotify)
 
 	if err := s.cfg.Save(); err != nil {
+		logx.Errorf("service: UpdateSettings save failed err=%v", err)
 		return nil, &ServiceError{Code: "INTERNAL", Message: "failed to save config", HTTPStatus: 500}
 	}
 	if newInterval != oldInterval {
@@ -222,7 +257,24 @@ func (s *Service) UpdateSettings(req SettingsRequest) (*UpdateSettingsResult, *S
 	for _, e := range newDisks {
 		s.collector.CollectDiskAsync(e)
 	}
+	logx.Infof("service: UpdateSettings done session_invalidated=%v new_disks=%d interval_changed=%v", sessionInvalidated, len(newDisks), newInterval != oldInterval)
 	return &UpdateSettingsResult{SessionInvalidated: sessionInvalidated}, nil
+}
+
+func (s *Service) TestNotifyChannel(ch config.NotifyChannel) *ServiceError {
+	logx.Infof("service: TestNotifyChannel start id=%s name=%s type=%s enabled=%v", ch.ID, ch.Name, ch.Type, ch.Enabled)
+	if ch.ID == "" {
+		ch.ID = "test-channel"
+	}
+	if !ch.Enabled {
+		ch.Enabled = true
+	}
+	if err := notify.SendTestChannel(ch); err != nil {
+		logx.Warnf("service: TestNotifyChannel failed id=%s type=%s err=%v", ch.ID, ch.Type, err)
+		return &ServiceError{Code: "INVALID_ARGUMENT", Message: err.Error(), HTTPStatus: 400}
+	}
+	logx.Infof("service: TestNotifyChannel ok id=%s type=%s", ch.ID, ch.Type)
+	return nil
 }
 
 func (s *Service) CollectNow() { s.collector.CollectNow() }
@@ -230,6 +282,7 @@ func (s *Service) CollectNow() { s.collector.CollectNow() }
 func (s *Service) Ping() error { return s.db.Ping() }
 
 func (s *Service) GetSmartHistory(disk string, limit int) ([]SmartRecordMeta, *ServiceError) {
+	logx.Debugf("service: GetSmartHistory start disk=%s limit=%d", disk, limit)
 	if strings.TrimSpace(disk) == "" {
 		return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "disk parameter required", HTTPStatus: 400}
 	}
@@ -238,6 +291,7 @@ func (s *Service) GetSmartHistory(disk string, limit int) ([]SmartRecordMeta, *S
 	}
 	records, err := s.db.GetSmartRecordsMeta(disk, limit)
 	if err != nil {
+		logx.Errorf("service: GetSmartHistory db failed disk=%s limit=%d err=%v", disk, limit, err)
 		return nil, &ServiceError{Code: "INTERNAL", Message: "database error", HTTPStatus: 500}
 	}
 	out := make([]SmartRecordMeta, 0, len(records))
@@ -247,38 +301,62 @@ func (s *Service) GetSmartHistory(disk string, limit int) ([]SmartRecordMeta, *S
 			CollectedAt: rec.CollectedAt.Format("2006-01-02T15:04:05Z07:00"),
 		})
 	}
+	logx.Debugf("service: GetSmartHistory done disk=%s records=%d", disk, len(out))
 	return out, nil
 }
 
 func (s *Service) GetSmartRecordRawByID(id int64) (json.RawMessage, *ServiceError) {
+	logx.Debugf("service: GetSmartRecordRawByID start id=%d", id)
 	if id <= 0 {
 		return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "invalid id", HTTPStatus: 400}
 	}
 	record, err := s.db.GetSmartRecordByID(id)
 	if err != nil {
+		logx.Errorf("service: GetSmartRecordRawByID db failed id=%d err=%v", id, err)
 		return nil, &ServiceError{Code: "INTERNAL", Message: "database error", HTTPStatus: 500}
 	}
 	if record == nil {
 		return nil, &ServiceError{Code: "NOT_FOUND", Message: "record not found", HTTPStatus: 404}
 	}
+	logx.Debugf("service: GetSmartRecordRawByID done id=%d bytes=%d", id, len(record.RawJSON))
 	return json.RawMessage(record.RawJSON), nil
 }
 
 func (s *Service) GetLatestSmartRecordRaw(disk string) (json.RawMessage, *ServiceError) {
+	logx.Debugf("service: GetLatestSmartRecordRaw start disk=%s", disk)
 	if strings.TrimSpace(disk) == "" {
 		return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "disk not specified", HTTPStatus: 400}
 	}
 	record, err := s.db.GetLatestSmartRecord(disk)
 	if err != nil {
+		logx.Errorf("service: GetLatestSmartRecordRaw db failed disk=%s err=%v", disk, err)
 		return nil, &ServiceError{Code: "INTERNAL", Message: "database error", HTTPStatus: 500}
 	}
 	if record == nil {
 		return nil, &ServiceError{Code: "NOT_FOUND", Message: "no data", HTTPStatus: 404}
 	}
+	logx.Debugf("service: GetLatestSmartRecordRaw done disk=%s bytes=%d", disk, len(record.RawJSON))
 	return json.RawMessage(record.RawJSON), nil
 }
 
+func (s *Service) GetLatestSmartRecordModel(disk string) (*db.SmartRecord, *ServiceError) {
+	logx.Debugf("service: GetLatestSmartRecordModel start disk=%s", disk)
+	if strings.TrimSpace(disk) == "" {
+		return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "disk not specified", HTTPStatus: 400}
+	}
+	record, err := s.db.GetLatestSmartRecord(disk)
+	if err != nil {
+		logx.Errorf("service: GetLatestSmartRecordModel db failed disk=%s err=%v", disk, err)
+		return nil, &ServiceError{Code: "INTERNAL", Message: "database error", HTTPStatus: 500}
+	}
+	if record != nil {
+		logx.Debugf("service: GetLatestSmartRecordModel done disk=%s id=%d", disk, record.ID)
+	}
+	return record, nil
+}
+
 func (s *Service) GetSmartTrend(disk, path string, limit int) (*SmartTrendResult, *ServiceError) {
+	logx.Debugf("service: GetSmartTrend start disk=%s path=%s limit=%d", disk, path, limit)
 	if strings.TrimSpace(disk) == "" || strings.TrimSpace(path) == "" {
 		return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "disk and path parameters required", HTTPStatus: 400}
 	}
@@ -287,6 +365,7 @@ func (s *Service) GetSmartTrend(disk, path string, limit int) (*SmartTrendResult
 	}
 	records, err := s.db.GetSmartRecords(disk, limit)
 	if err != nil {
+		logx.Errorf("service: GetSmartTrend db failed disk=%s path=%s limit=%d err=%v", disk, path, limit, err)
 		return nil, &ServiceError{Code: "INTERNAL", Message: "database error", HTTPStatus: 500}
 	}
 	points := make([]SmartTrendPoint, 0)
@@ -312,12 +391,14 @@ func (s *Service) GetSmartTrend(disk, path string, limit int) (*SmartTrendResult
 			Value:       fval,
 		})
 	}
-	return &SmartTrendResult{
+	result := &SmartTrendResult{
 		Points:          points,
 		TotalRecords:    len(records),
 		MatchedRecords:  len(points),
 		NonNumericCount: nonNumeric,
-	}, nil
+	}
+	logx.Debugf("service: GetSmartTrend done disk=%s path=%s points=%d total=%d non_numeric=%d", disk, path, result.MatchedRecords, result.TotalRecords, result.NonNumericCount)
+	return result, nil
 }
 
 func decodeJSONValue(data []byte) (interface{}, error) {

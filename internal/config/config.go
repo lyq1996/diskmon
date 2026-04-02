@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/lyq1996/diskmon/internal/logx"
 	"gopkg.in/yaml.v3"
 )
 
@@ -15,9 +16,41 @@ type Auth struct {
 	PasswordHash string `yaml:"password_hash"`
 }
 
-// Notify holds optional alerting configuration.
+type WebhookChannelConfig struct {
+	URL string `yaml:"url,omitempty" json:"url,omitempty"`
+}
+
+type WeComAppChannelConfig struct {
+	CorpID  string `yaml:"corp_id,omitempty" json:"corp_id,omitempty"`
+	AgentID int    `yaml:"agent_id,omitempty" json:"agent_id,omitempty"`
+	Secret  string `yaml:"secret,omitempty" json:"secret,omitempty"`
+	ToUser  string `yaml:"to_user,omitempty" json:"to_user,omitempty"`
+	ToParty string `yaml:"to_party,omitempty" json:"to_party,omitempty"`
+	ToTag   string `yaml:"to_tag,omitempty" json:"to_tag,omitempty"`
+	MsgType string `yaml:"msg_type,omitempty" json:"msg_type,omitempty"`
+	Safe    int    `yaml:"safe,omitempty" json:"safe,omitempty"`
+}
+
+type NotifyChannelConfig struct {
+	Webhook  WebhookChannelConfig  `yaml:"webhook,omitempty" json:"webhook,omitempty"`
+	WeComApp WeComAppChannelConfig `yaml:"wecom_app,omitempty" json:"wecom_app,omitempty"`
+}
+
+type NotifyChannel struct {
+	ID      string              `yaml:"id,omitempty" json:"id,omitempty"`
+	Name    string              `yaml:"name,omitempty" json:"name,omitempty"`
+	Type    string              `yaml:"type,omitempty" json:"type,omitempty"`
+	Enabled bool                `yaml:"enabled" json:"enabled"`
+	Config  NotifyChannelConfig `yaml:"config,omitempty" json:"config,omitempty"`
+}
+
 type Notify struct {
-	WebhookURL string `yaml:"webhook_url,omitempty"`
+	Channels []NotifyChannel `yaml:"channels,omitempty" json:"channels,omitempty"`
+}
+
+type Logging struct {
+	Level string `yaml:"level,omitempty" json:"level,omitempty"`
+	Path  string `yaml:"path,omitempty" json:"path,omitempty"`
 }
 
 // DiskEntry represents a monitored disk with its path and smartctl device type.
@@ -29,11 +62,13 @@ type DiskEntry struct {
 type Config struct {
 	mu             sync.RWMutex `yaml:"-"`
 	Port           int          `yaml:"port"`
+	Host           string       `yaml:"host"`
 	Interval       int          `yaml:"interval"`
 	Disks          []DiskEntry  `yaml:"disks"`
 	DBPath         string       `yaml:"db_path"`
 	Auth           Auth         `yaml:"auth"`
 	RetentionCount int          `yaml:"retention_count"`
+	Logging        Logging      `yaml:"logging,omitempty"`
 	Notify         Notify       `yaml:"notify,omitempty"`
 	filePath       string       `yaml:"-"`
 }
@@ -44,22 +79,37 @@ func Load(path string) (*Config, error) {
 		Interval:       3600,
 		DBPath:         "diskmon.db",
 		RetentionCount: 500,
-		filePath:       path,
+		Logging: Logging{
+			Level: "info",
+			Path:  "diskmon.log",
+		},
+		filePath: path,
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
+			logx.Warnf("config: file not found, using defaults path=%s", path)
 			return cfg, nil
 		}
+		logx.Errorf("config: read failed path=%s err=%v", path, err)
 		return nil, err
 	}
 	if err := yaml.Unmarshal(data, cfg); err != nil {
+		logx.Errorf("config: unmarshal failed path=%s err=%v", path, err)
 		return nil, err
+	}
+	if cfg.Logging.Level == "" {
+		cfg.Logging.Level = "info"
+	}
+	if cfg.Logging.Path == "" {
+		cfg.Logging.Path = "diskmon.log"
 	}
 	cfg.filePath = path
 	if err := cfg.validateAuth(); err != nil {
+		logx.Errorf("config: auth validation failed path=%s err=%v", path, err)
 		return nil, fmt.Errorf("invalid auth config in %s: %w", path, err)
 	}
+	logx.Infof("config: loaded path=%s disks=%d interval=%d host=%s port=%d retention=%d log_level=%s log_path=%s", path, len(cfg.Disks), cfg.Interval, cfg.Host, cfg.Port, cfg.RetentionCount, cfg.Logging.Level, cfg.Logging.Path)
 	return cfg, nil
 }
 
@@ -89,13 +139,16 @@ func (c *Config) validateAuth() error {
 func (c *Config) Save() error {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
+	logx.Debugf("config: save start path=%s", c.filePath)
 	data, err := yaml.Marshal(c)
 	if err != nil {
+		logx.Errorf("config: marshal failed path=%s err=%v", c.filePath, err)
 		return err
 	}
 	dir := filepath.Dir(c.filePath)
 	tmp, err := os.CreateTemp(dir, ".diskmon-cfg-*.tmp")
 	if err != nil {
+		logx.Errorf("config: create temp file failed dir=%s err=%v", dir, err)
 		return fmt.Errorf("create temp config file: %w", err)
 	}
 	tmpName := tmp.Name()
@@ -116,7 +169,38 @@ func (c *Config) Save() error {
 		os.Remove(tmpName)
 		return fmt.Errorf("rename temp config file: %w", err)
 	}
+	logx.Infof("config: save done path=%s bytes=%d", c.filePath, len(data))
 	return nil
+}
+
+func (c *Config) GetLogLevel() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.Logging.Level == "" {
+		return "info"
+	}
+	return c.Logging.Level
+}
+
+func (c *Config) SetLogLevel(level string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Logging.Level = level
+}
+
+func (c *Config) GetLogPath() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.Logging.Path == "" {
+		return "diskmon.log"
+	}
+	return c.Logging.Path
+}
+
+func (c *Config) SetLogPath(path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Logging.Path = path
 }
 
 func (c *Config) GetDiskEntries() []DiskEntry {
@@ -170,6 +254,18 @@ func (c *Config) SetPort(port int) {
 	c.Port = port
 }
 
+func (c *Config) GetHost() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.Host
+}
+
+func (c *Config) SetHost(host string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Host = host
+}
+
 func (c *Config) GetRetentionCount() int {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -196,4 +292,3 @@ func (c *Config) SetNotify(n Notify) {
 	defer c.mu.Unlock()
 	c.Notify = n
 }
-
