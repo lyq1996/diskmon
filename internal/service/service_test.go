@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -49,5 +50,73 @@ func TestUpdateSettings_InvalidWebhook(t *testing.T) {
 	}
 	if svcErr.Code != "INVALID_ARGUMENT" {
 		t.Fatalf("unexpected code: %s", svcErr.Code)
+	}
+}
+
+func TestGetSmartTrend_StringNumericValue(t *testing.T) {
+	tmp := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(tmp, []byte("auth:\n  username: admin\n  password_hash: '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy'\n"), 0o600); err != nil {
+		t.Fatalf("write temp config: %v", err)
+	}
+	cfg, err := config.Load(tmp)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	database, err := db.New(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("new db: %v", err)
+	}
+	defer database.Close()
+
+	raw := `{"temperature":{"current":"42.5"}}`
+	if err := database.InsertSmartRecord("/dev/sda", raw); err != nil {
+		t.Fatalf("insert record: %v", err)
+	}
+
+	svc := New(cfg, database, fakeCollector{})
+	out, svcErr := svc.GetSmartTrend("/dev/sda", "temperature.current", 10)
+	if svcErr != nil {
+		t.Fatalf("unexpected service error: %v", svcErr)
+	}
+	if len(out.Points) != 1 {
+		t.Fatalf("expected 1 point, got %d", len(out.Points))
+	}
+	if out.Points[0].Value != 42.5 {
+		t.Fatalf("expected 42.5, got %v", out.Points[0].Value)
+	}
+}
+
+func TestGetSmartRecordRawByID_ReturnsValidJSON(t *testing.T) {
+	tmp := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(tmp, []byte("auth:\n  username: admin\n  password_hash: '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy'\n"), 0o600); err != nil {
+		t.Fatalf("write temp config: %v", err)
+	}
+	cfg, err := config.Load(tmp)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	database, err := db.New(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("new db: %v", err)
+	}
+	defer database.Close()
+
+	raw := `{"smart_status":{"passed":true}}`
+	if err := database.InsertSmartRecord("/dev/sda", raw); err != nil {
+		t.Fatalf("insert record: %v", err)
+	}
+	latest, err := database.GetLatestSmartRecord("/dev/sda")
+	if err != nil || latest == nil {
+		t.Fatalf("failed to get latest record: %v", err)
+	}
+
+	svc := New(cfg, database, fakeCollector{})
+	body, svcErr := svc.GetSmartRecordRawByID(latest.ID)
+	if svcErr != nil {
+		t.Fatalf("unexpected service error: %v", svcErr)
+	}
+	var parsed map[string]interface{}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		t.Fatalf("expected valid json body: %v", err)
 	}
 }

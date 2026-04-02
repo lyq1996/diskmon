@@ -27,6 +27,7 @@ type Collector struct {
 	// to avoid spamming the webhook on every collection cycle.
 	lastNotifiedMu sync.Mutex
 	lastNotified   map[string]time.Time
+	lastFailed     map[string]bool
 	maxParallel    int
 	singleTimeout  time.Duration
 }
@@ -42,6 +43,7 @@ func NewCollector(cfg *config.Config, database *db.DB, notifier notify.Notifier)
 		collectCh:    make(chan struct{}, 1),
 		reconfigCh:   make(chan struct{}, 1),
 		lastNotified: make(map[string]time.Time),
+		lastFailed:   make(map[string]bool),
 		maxParallel:  4,
 		singleTimeout: 30 * time.Second,
 	}
@@ -169,17 +171,34 @@ func (c *Collector) checkAndNotify(disk string, rawJSON []byte) {
 		return
 	}
 	passed, ok := smartStatus["passed"].(bool)
-	if !ok || passed {
+	if !ok {
+		return
+	}
+
+	if passed {
+		c.lastNotifiedMu.Lock()
+		wasFailed := c.lastFailed[disk]
+		if wasFailed {
+			delete(c.lastNotified, disk)
+			c.lastFailed[disk] = false
+		}
+		c.lastNotifiedMu.Unlock()
+		if wasFailed {
+			log.Printf("SMART RECOVERED for %s – sending notification", disk)
+			go c.notifier.NotifyRecovered(disk)
+		}
 		return
 	}
 
 	c.lastNotifiedMu.Lock()
 	last := c.lastNotified[disk]
 	if time.Since(last) < time.Hour {
+		c.lastFailed[disk] = true
 		c.lastNotifiedMu.Unlock()
 		return
 	}
 	c.lastNotified[disk] = time.Now()
+	c.lastFailed[disk] = true
 	c.lastNotifiedMu.Unlock()
 
 	log.Printf("SMART FAILED for %s – sending notification", disk)

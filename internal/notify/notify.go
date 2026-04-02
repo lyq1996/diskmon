@@ -12,12 +12,14 @@ import (
 // fails.
 type Notifier interface {
 	NotifyFailed(disk string)
+	NotifyRecovered(disk string)
 }
 
 // Noop silently discards all notifications.
 type Noop struct{}
 
 func (Noop) NotifyFailed(string) {}
+func (Noop) NotifyRecovered(string) {}
 
 type webhookPayload struct {
 	Disk        string `json:"disk"`
@@ -36,13 +38,21 @@ type WebhookNotifier struct {
 }
 
 func (n *WebhookNotifier) NotifyFailed(disk string) {
+	n.notify(disk, "FAILED")
+}
+
+func (n *WebhookNotifier) NotifyRecovered(disk string) {
+	n.notify(disk, "RECOVERED")
+}
+
+func (n *WebhookNotifier) notify(disk, status string) {
 	url := n.GetURL()
 	if url == "" {
 		return
 	}
 	p := webhookPayload{
 		Disk:        disk,
-		Status:      "FAILED",
+		Status:      status,
 		CollectedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 	data, err := json.Marshal(p)

@@ -284,21 +284,16 @@ func (h *handler) handleAPISettings(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) handleAPISmart(w http.ResponseWriter, r *http.Request) {
 	disk := strings.TrimPrefix(r.URL.Path, "/api/smart/")
-	if disk == "" {
-		jsonError(w, r, "disk not specified", http.StatusBadRequest, "INVALID_ARGUMENT")
+	raw, svcErr := h.svc.GetLatestSmartRecordRaw(disk)
+	if svcErr != nil {
+		jsonError(w, r, svcErr.Message, svcErr.HTTPStatus, svcErr.Code)
 		return
 	}
-	record, err := h.db.GetLatestSmartRecord(disk)
-	if err != nil {
-		jsonError(w, r, "database error", http.StatusInternalServerError, "INTERNAL")
-		return
-	}
-	if record == nil {
-		jsonError(w, r, "no data", http.StatusNotFound, "NOT_FOUND")
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Write([]byte(record.RawJSON))
+	writeAPI(w, http.StatusOK, apiResponse{
+		Data: map[string]interface{}{
+			"record": json.RawMessage(raw),
+		},
+	})
 }
 
 func (h *handler) handleAPICollect(w http.ResponseWriter, r *http.Request) {
@@ -314,33 +309,22 @@ func (h *handler) handleAPICollect(w http.ResponseWriter, r *http.Request) {
 // for a disk, newest first.  Query params: disk, limit (default 100).
 func (h *handler) handleAPISmartHistory(w http.ResponseWriter, r *http.Request) {
 	disk := r.URL.Query().Get("disk")
-	if disk == "" {
-		jsonError(w, r, "disk parameter required", http.StatusBadRequest, "INVALID_ARGUMENT")
-		return
-	}
 	limit := 100
 	if l := r.URL.Query().Get("limit"); l != "" {
 		if n, err := strconv.Atoi(l); err == nil && n > 0 {
 			limit = n
 		}
 	}
-	records, err := h.db.GetSmartRecordsMeta(disk, limit)
-	if err != nil {
-		jsonError(w, r, "database error", http.StatusInternalServerError, "INTERNAL")
+	records, svcErr := h.svc.GetSmartHistory(disk, limit)
+	if svcErr != nil {
+		jsonError(w, r, svcErr.Message, svcErr.HTTPStatus, svcErr.Code)
 		return
 	}
-	type recordMeta struct {
-		ID          int64  `json:"id"`
-		CollectedAt string `json:"collected_at"`
-	}
-	metas := make([]recordMeta, 0, len(records))
-	for _, rec := range records {
-		metas = append(metas, recordMeta{
-			ID:          rec.ID,
-			CollectedAt: rec.CollectedAt.Format(time.RFC3339),
-		})
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]interface{}{"records": metas}})
+	writeAPI(w, http.StatusOK, apiResponse{
+		Data: map[string]interface{}{
+			"records": records,
+		},
+	})
 }
 
 // handleAPISmartRecord returns the full raw JSON for a single record by id.
@@ -356,54 +340,16 @@ func (h *handler) handleAPISmartRecord(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, r, "invalid id", http.StatusBadRequest, "INVALID_ARGUMENT")
 		return
 	}
-	record, err := h.db.GetSmartRecordByID(id)
-	if err != nil {
-		jsonError(w, r, "database error", http.StatusInternalServerError, "INTERNAL")
+	raw, svcErr := h.svc.GetSmartRecordRawByID(id)
+	if svcErr != nil {
+		jsonError(w, r, svcErr.Message, svcErr.HTTPStatus, svcErr.Code)
 		return
 	}
-	if record == nil {
-		jsonError(w, r, "record not found", http.StatusNotFound, "NOT_FOUND")
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Write([]byte(record.RawJSON))
-}
-
-// extractValueByPath traverses a decoded JSON value using a dot-separated path.
-// Array indices are expressed as numeric segments, e.g. "ata_smart_attributes.table.0.raw.value".
-func extractValueByPath(data interface{}, path string) (interface{}, bool) {
-	if path == "" {
-		return data, true
-	}
-	dotIdx := strings.Index(path, ".")
-	var key, rest string
-	if dotIdx < 0 {
-		key = path
-	} else {
-		key = path[:dotIdx]
-		rest = path[dotIdx+1:]
-	}
-	switch v := data.(type) {
-	case map[string]interface{}:
-		val, ok := v[key]
-		if !ok {
-			return nil, false
-		}
-		if rest == "" {
-			return val, true
-		}
-		return extractValueByPath(val, rest)
-	case []interface{}:
-		idx, err := strconv.Atoi(key)
-		if err != nil || idx < 0 || idx >= len(v) {
-			return nil, false
-		}
-		if rest == "" {
-			return v[idx], true
-		}
-		return extractValueByPath(v[idx], rest)
-	}
-	return nil, false
+	writeAPI(w, http.StatusOK, apiResponse{
+		Data: map[string]interface{}{
+			"record": json.RawMessage(raw),
+		},
+	})
 }
 
 // handleAPISmartTrend returns chronological time-series values for a specific
@@ -412,45 +358,23 @@ func extractValueByPath(data interface{}, path string) (interface{}, bool) {
 func (h *handler) handleAPISmartTrend(w http.ResponseWriter, r *http.Request) {
 	disk := r.URL.Query().Get("disk")
 	path := r.URL.Query().Get("path")
-	if disk == "" || path == "" {
-		jsonError(w, r, "disk and path parameters required", http.StatusBadRequest, "INVALID_ARGUMENT")
-		return
-	}
 	limit := 100
 	if l := r.URL.Query().Get("limit"); l != "" {
 		if n, err := strconv.Atoi(l); err == nil && n > 0 {
 			limit = n
 		}
 	}
-	records, err := h.db.GetSmartRecords(disk, limit)
-	if err != nil {
-		jsonError(w, r, "database error", http.StatusInternalServerError, "INTERNAL")
+	result, svcErr := h.svc.GetSmartTrend(disk, path, limit)
+	if svcErr != nil {
+		jsonError(w, r, svcErr.Message, svcErr.HTTPStatus, svcErr.Code)
 		return
 	}
-	type trendPoint struct {
-		CollectedAt string  `json:"collected_at"`
-		Value       float64 `json:"value"`
-	}
-	points := make([]trendPoint, 0)
-	// records are newest-first; reverse to chronological order for chart
-	for i := len(records) - 1; i >= 0; i-- {
-		rec := records[i]
-		var parsed interface{}
-		if err := json.Unmarshal([]byte(rec.RawJSON), &parsed); err != nil {
-			continue
-		}
-		val, ok := extractValueByPath(parsed, path)
-		if !ok {
-			continue
-		}
-		fval, ok := val.(float64)
-		if !ok {
-			continue
-		}
-		points = append(points, trendPoint{
-			CollectedAt: rec.CollectedAt.Format(time.RFC3339),
-			Value:       fval,
-		})
-	}
-	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]interface{}{"points": points}})
+	writeAPI(w, http.StatusOK, apiResponse{
+		Data: map[string]interface{}{
+			"points":             result.Points,
+			"total_records":      result.TotalRecords,
+			"matched_records":    result.MatchedRecords,
+			"non_numeric_count":  result.NonNumericCount,
+		},
+	})
 }

@@ -304,8 +304,8 @@ function loadRecord(id) {
             return r.json();
         })
         .then(function(data) {
-            _currentData = data;
-            _rawMode ? showRaw() : renderSMART(data);
+            _currentData = (data && data.data && data.data.record) ? data.data.record : data;
+            _rawMode ? showRaw() : renderSMART(_currentData);
         })
         .catch(function() {
             document.getElementById('details-content').innerHTML = '<div class="err-msg">Failed to load record.</div>';
@@ -500,13 +500,13 @@ function showTrend(path) {
     fetch('/api/smart/trend?disk=' + encodeURIComponent(_disk) +
           '&path=' + encodeURIComponent(path) + '&limit=200')
         .then(function(r) { return r.json(); })
-        .then(function(d) { renderTrend(tDiv, path, (d.data && d.data.points) || []); })
+        .then(function(d) { renderTrend(tDiv, path, ((d.data && d.data.points) || []), (d.data || {})); })
         .catch(function() {
             tDiv.innerHTML = '<div class="err-msg">Failed to load trend data.</div>';
         });
 }
 
-function renderTrend(container, path, points) {
+function renderTrend(container, path, points, meta) {
     if (points.length === 0) {
         container.innerHTML = '<div class="trend-panel"><div class="trend-panel-header">' +
             '<span class="trend-title">&#x1F4C8; No numeric data for <code>' + escHtml(path) + '</code></span>' +
@@ -514,11 +514,17 @@ function renderTrend(container, path, points) {
             '</div></div>';
         return;
     }
+    var total = Number(meta && meta.total_records || 0);
+    var matched = Number(meta && meta.matched_records || points.length);
+    var nonNumeric = Number(meta && meta.non_numeric_count || 0);
+    var sub = matched + ' points';
+    if (total > 0) sub += ' / ' + total + ' records';
+    if (nonNumeric > 0) sub += ', ' + nonNumeric + ' non-numeric skipped';
     container.innerHTML =
         '<div class="trend-panel">' +
         '<div class="trend-panel-header">' +
         '<span class="trend-title">&#x1F4C8; Trend: <code>' + escHtml(path) + '</code>' +
-        ' &nbsp;<span style="font-weight:400;color:#4a70b8;font-size:.78rem">(' + points.length + ' snapshots)</span></span>' +
+        ' &nbsp;<span style="font-weight:400;color:#4a70b8;font-size:.78rem">(' + escHtml(sub) + ')</span></span>' +
         '<button class="trend-close-btn" onclick="document.getElementById(\'details-trend\').style.display=\'none\'">&#x2715;</button>' +
         '</div>' +
         '<div class="trend-canvas-wrap"><canvas id="trend-canvas" height="200" style="width:100%;display:block"></canvas></div>' +
