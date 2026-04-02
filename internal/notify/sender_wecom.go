@@ -47,8 +47,8 @@ func (s *weComSender) Send(ctx context.Context, msg Message) error {
 	logx.Infof("notify: wecom send start channel_id=%s corp_id=%s agent_id=%d status=%s disk=%s", s.id, s.cfg.CorpID, s.cfg.AgentID, msg.Status, msg.Disk)
 	token, err := s.getToken(ctx)
 	if err != nil {
-		logx.Warnf("notify: wecom get token failed channel_id=%s err=%v", s.id, err)
-		return err
+		logx.Warnf("notify: wecom get token failed channel_id=%s err=%s", s.id, sanitizeErrForLog(err))
+		return sanitizedError(err)
 	}
 	content := fmt.Sprintf("%s\n%s\nTime: %s", msg.Title, msg.Body, msg.OccurredAt.UTC().Format(time.RFC3339))
 	msgType := strings.TrimSpace(strings.ToLower(s.cfg.MsgType))
@@ -76,14 +76,14 @@ func (s *weComSender) Send(ctx context.Context, msg Message) error {
 	endpoint := "https://qyapi.weixin.qq.com/cgi-bin/message/send?access_token=" + url.QueryEscape(token)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		logx.Errorf("notify: wecom request build failed channel_id=%s err=%v", s.id, err)
-		return err
+		logx.Errorf("notify: wecom request build failed channel_id=%s err=%s", s.id, sanitizeErrForLog(err))
+		return sanitizedError(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := wecomClient.Do(req)
 	if err != nil {
-		logx.Warnf("notify: wecom send request failed channel_id=%s err=%v", s.id, err)
-		return err
+		logx.Warnf("notify: wecom send request failed channel_id=%s err=%s", s.id, sanitizeErrForLog(err))
+		return sanitizedError(err)
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
@@ -115,16 +115,16 @@ func (s *weComSender) getToken(ctx context.Context) (string, error) {
 	endpoint := "https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid=" + url.QueryEscape(s.cfg.CorpID) + "&corpsecret=" + url.QueryEscape(s.cfg.Secret)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		logx.Errorf("notify: wecom gettoken request build failed channel_id=%s err=%v", s.id, err)
-		return "", err
+		logx.Errorf("notify: wecom gettoken request build failed channel_id=%s err=%s", s.id, sanitizeErrForLog(err))
+		return "", sanitizedError(err)
 	}
 	resp, err := wecomClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", sanitizedError(err)
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-	logx.Debugf("notify: wecom token response channel_id=%s status_code=%d body=%q", s.id, resp.StatusCode, string(respBody))
+	logx.Debugf("notify: wecom token response channel_id=%s status_code=%d body_bytes=%d", s.id, resp.StatusCode, len(respBody))
 	var ret struct {
 		ErrCode     int    `json:"errcode"`
 		ErrMsg      string `json:"errmsg"`
