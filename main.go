@@ -13,6 +13,7 @@ import (
 	"github.com/lyq1996/diskmon/internal/db"
 	"github.com/lyq1996/diskmon/internal/logx"
 	"github.com/lyq1996/diskmon/internal/notify"
+	"github.com/lyq1996/diskmon/internal/report"
 	"github.com/lyq1996/diskmon/internal/smart"
 	"github.com/lyq1996/diskmon/internal/web"
 )
@@ -45,11 +46,17 @@ func main() {
 	}
 	defer database.Close()
 
-	collector := smart.NewCollector(cfg, database, notify.NewDynamicNotifier(cfg.GetNotify))
+	collectorNotifier := notify.NewDynamicNotifier(cfg.GetNotify)
+	collector := smart.NewCollector(cfg, database, collectorNotifier)
 	collector.Start()
 	defer collector.Stop()
 
-	srv := web.NewServer(cfg, database, collector)
+	reportDispatcher := notify.NewDispatcher(cfg.GetNotify)
+	reporter := report.NewScheduler(cfg, database, reportDispatcher)
+	reporter.Start()
+	defer reporter.Stop()
+
+	srv := web.NewServer(cfg, database, collector, reporter)
 	logx.Infof("main: starting diskmon on %s:%d", cfg.GetHost(), cfg.GetPort())
 
 	go func() {

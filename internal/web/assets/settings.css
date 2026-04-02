@@ -32,6 +32,87 @@ label {
     letter-spacing: .02em; 
 }
 
+.toggle-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: .9rem;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: 0;
+    color: #2d3d57;
+}
+
+input[type=checkbox] {
+    width: 16px;
+    height: 16px;
+}
+
+#smart-report-cron-expr {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+.report-status-panel {
+    margin-top: 14px;
+    border: 1px solid #d7dfeb;
+    border-radius: 10px;
+    background: #fbfcff;
+    padding: 10px 12px;
+}
+
+.report-status-head {
+    font-size: .82rem;
+    font-weight: 700;
+    color: #50607c;
+    margin-bottom: 8px;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+}
+
+.report-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 4px 0;
+    font-size: .9rem;
+    color: #2d3d57;
+}
+
+.report-status-row span:last-child {
+    text-align: right;
+    word-break: break-word;
+}
+
+.report-status-badge {
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: .78rem;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    font-weight: 700;
+}
+
+.report-status-idle {
+    color: #5f6b82;
+    background: #e8edf5;
+}
+
+.report-status-sent {
+    color: #1f6a3f;
+    background: #d6f2e2;
+}
+
+.report-status-failed {
+    color: #9b2d2d;
+    background: #fbe1e1;
+}
+
+.report-status-skipped {
+    color: #7f6430;
+    background: #fff0cc;
+}
+
 input[type=number], 
 input[type=text], 
 input[type=password] { 

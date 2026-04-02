@@ -50,6 +50,96 @@
         });
     }
 
+    function updateSmartReportModeUI() {
+        const mode = (document.getElementById('smart-report-mode') || {}).value || 'interval';
+        const intervalGroup = document.getElementById('smart-report-interval-group');
+        const cronGroup = document.getElementById('smart-report-cron-group');
+        if (intervalGroup) {
+            intervalGroup.style.display = mode === 'interval' ? 'block' : 'none';
+        }
+        if (cronGroup) {
+            cronGroup.style.display = mode === 'cron' ? 'block' : 'none';
+        }
+    }
+
+    window.onSmartReportModeChange = function() {
+        updateSmartReportModeUI();
+    };
+
+    function formatTimeDisplay(isoTime) {
+        if (!isoTime) {
+            return '-';
+        }
+        const t = new Date(isoTime);
+        if (Number.isNaN(t.getTime())) {
+            return isoTime;
+        }
+        return t.toLocaleString();
+    }
+
+    function setReportStatusView(status) {
+        const normalized = (status || '').toLowerCase();
+        const statusBadge = document.getElementById('report-last-status');
+        const reasonEl = document.getElementById('report-last-reason');
+        const attemptEl = document.getElementById('report-last-attempt');
+        const sentEl = document.getElementById('report-last-sent');
+        const errorEl = document.getElementById('report-last-error');
+        const errorRow = document.getElementById('report-last-error-row');
+        if (!statusBadge || !reasonEl || !attemptEl || !sentEl || !errorEl || !errorRow) {
+            return;
+        }
+        const known = ['idle', 'sent', 'failed', 'skipped'];
+        const safeStatus = known.includes(normalized) ? normalized : 'idle';
+        statusBadge.textContent = safeStatus;
+        statusBadge.className = `report-status-badge report-status-${safeStatus}`;
+    }
+
+    function applyReportStatus(data) {
+        const status = data || {};
+        setReportStatusView(status.last_status || 'idle');
+        const reasonEl = document.getElementById('report-last-reason');
+        const attemptEl = document.getElementById('report-last-attempt');
+        const sentEl = document.getElementById('report-last-sent');
+        const errorEl = document.getElementById('report-last-error');
+        const errorRow = document.getElementById('report-last-error-row');
+        if (reasonEl) {
+            reasonEl.textContent = status.last_reason || '-';
+        }
+        if (attemptEl) {
+            attemptEl.textContent = formatTimeDisplay(status.last_attempt_at);
+        }
+        if (sentEl) {
+            sentEl.textContent = formatTimeDisplay(status.last_sent_at);
+        }
+        if (errorEl) {
+            errorEl.textContent = status.last_error || '-';
+        }
+        if (errorRow) {
+            errorRow.style.display = status.last_error ? 'flex' : 'none';
+        }
+    }
+
+    function loadSmartReportStatus() {
+        fetch('/api/report/status')
+            .then(r => r.json().then(data => {
+                if (!r.ok) {
+                    throw new Error((data.error && data.error.message) || 'Failed to load report status');
+                }
+                return data;
+            }))
+            .then((payload) => {
+                const status = payload && payload.data && payload.data.status;
+                applyReportStatus(status || {});
+            })
+            .catch(() => {
+                applyReportStatus({
+                    last_status: 'failed',
+                    last_reason: '-',
+                    last_error: 'Failed to load status'
+                });
+            });
+    }
+
     function collectChannel(row, idx) {
         const type = row.querySelector('.channel-type').value;
         const name = row.querySelector('.channel-name').value.trim();
@@ -205,6 +295,12 @@
         const username = document.getElementById('new-username').value.trim();
         const currentPwd = document.getElementById('current-password').value;
         const newPwd = document.getElementById('new-password').value;
+        const smartReportEnabled = document.getElementById('smart-report-enabled').checked;
+        const smartReportMode = document.getElementById('smart-report-mode').value;
+        const smartReportInterval = parseInt(document.getElementById('smart-report-interval').value);
+        const smartReportCronExpr = document.getElementById('smart-report-cron-expr').value.trim();
+        const smartReportIncludeHealthy = document.getElementById('smart-report-include-healthy').checked;
+        const smartReportSendOnStartup = document.getElementById('smart-report-send-on-startup').checked;
         const channels = collectChannels();
 
         // Helper to set status message
@@ -229,6 +325,20 @@
         }
         if (!loggingPath) {
             setStatus('Log file path cannot be empty.', true, false);
+            return;
+        }
+        if (smartReportMode === 'interval') {
+            if (!smartReportInterval || smartReportInterval < 300) {
+                setStatus('SMART report interval must be at least 300 seconds.', true, false);
+                return;
+            }
+        } else if (smartReportMode === 'cron') {
+            if (!smartReportCronExpr) {
+                setStatus('SMART report cron expression is required.', true, false);
+                return;
+            }
+        } else {
+            setStatus('SMART report mode is invalid.', true, false);
             return;
         }
         if (currentPwd) {
@@ -257,7 +367,15 @@
             host,
             logging_path: loggingPath,
             retention_count: retention,
-            notify_channels: channels
+            notify_channels: channels,
+            smart_report: {
+                enabled: smartReportEnabled,
+                mode: smartReportMode,
+                interval: smartReportInterval,
+                cron_expr: smartReportCronExpr,
+                include_healthy: smartReportIncludeHealthy,
+                send_on_startup: smartReportSendOnStartup
+            }
         };
         if (currentPwd) {
             body.username = username;
@@ -298,7 +416,42 @@
             });
     };
 
+    window.sendSmartReportNow = function() {
+        const status = document.getElementById('smart-report-status');
+        const btn = document.getElementById('smart-report-send-btn');
+        if (!status || !btn) {
+            return;
+        }
+        btn.disabled = true;
+        status.style.color = '#20673b';
+        status.textContent = 'Queuing report...';
+        fetch('/api/report/send-now', {
+            method: 'POST'
+        })
+            .then(r => r.json().then(data => {
+                if (!r.ok) {
+                    throw new Error((data.error && data.error.message) || 'Failed to queue smart report');
+                }
+                return data;
+            }))
+            .then(() => {
+                status.style.color = '#20673b';
+                status.textContent = 'SMART report queued.';
+                setTimeout(() => { loadSmartReportStatus(); }, 1200);
+                setTimeout(() => { status.textContent = ''; }, 4000);
+            })
+            .catch((e) => {
+                status.style.color = '#c43d3d';
+                status.textContent = e.message || 'Failed to queue smart report';
+            })
+            .finally(() => {
+                btn.disabled = false;
+            });
+    };
+
     ensureChannelUIState();
     preventNumberWheelChange();
+    updateSmartReportModeUI();
+    loadSmartReportStatus();
 
 })();

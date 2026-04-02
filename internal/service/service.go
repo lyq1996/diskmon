@@ -8,14 +8,17 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
+	"github.com/robfig/cron/v3"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/lyq1996/diskmon/internal/config"
 	"github.com/lyq1996/diskmon/internal/db"
 	"github.com/lyq1996/diskmon/internal/logx"
 	"github.com/lyq1996/diskmon/internal/notify"
+	"github.com/lyq1996/diskmon/internal/report"
 )
 
 type ConfigStore interface {
@@ -29,12 +32,14 @@ type ConfigStore interface {
 	GetHost() string
 	GetRetentionCount() int
 	GetNotify() config.Notify
+	GetSmartReport() config.SmartReportConfig
 	SetLogPath(string)
 	SetInterval(int)
 	SetPort(int)
 	SetHost(string)
 	SetRetentionCount(int)
 	SetNotify(config.Notify)
+	SetSmartReport(config.SmartReportConfig)
 	Save() error
 }
 
@@ -52,31 +57,52 @@ type Collector interface {
 	CollectNow()
 }
 
+type Reporter interface {
+	Reconfigure()
+	SendNow() error
+	GetStatus() report.StatusSnapshot
+}
+
+type noopReporter struct{}
+
+func (noopReporter) Reconfigure()   {}
+func (noopReporter) SendNow() error { return nil }
+func (noopReporter) GetStatus() report.StatusSnapshot {
+	return report.StatusSnapshot{LastStatus: report.ReportStatusIdle}
+}
+
 type Service struct {
 	cfg       ConfigStore
 	db        SmartStore
 	collector Collector
+	reporter  Reporter
 }
 
-func New(cfg ConfigStore, database SmartStore, collector Collector) *Service {
+func New(cfg ConfigStore, database SmartStore, collector Collector, reporters ...Reporter) *Service {
+	reporter := Reporter(noopReporter{})
+	if len(reporters) > 0 && reporters[0] != nil {
+		reporter = reporters[0]
+	}
 	return &Service{
 		cfg:       cfg,
 		db:        database,
 		collector: collector,
+		reporter:  reporter,
 	}
 }
 
 type SettingsRequest struct {
-	Disks           []config.DiskEntry     `json:"disks"`
-	Interval        int                    `json:"interval"`
-	Port            int                    `json:"port"`
-	Host            *string                `json:"host"`
-	LoggingPath     *string                `json:"logging_path"`
-	RetentionCount  int                    `json:"retention_count"`
-	NotifyChannels  []config.NotifyChannel `json:"notify_channels"`
-	Username        string                 `json:"username"`
-	CurrentPassword string                 `json:"current_password"`
-	NewPassword     string                 `json:"new_password"`
+	Disks           []config.DiskEntry        `json:"disks"`
+	Interval        int                       `json:"interval"`
+	Port            int                       `json:"port"`
+	Host            *string                   `json:"host"`
+	LoggingPath     *string                   `json:"logging_path"`
+	RetentionCount  int                       `json:"retention_count"`
+	NotifyChannels  []config.NotifyChannel    `json:"notify_channels"`
+	SmartReport     *config.SmartReportConfig `json:"smart_report"`
+	Username        string                    `json:"username"`
+	CurrentPassword string                    `json:"current_password"`
+	NewPassword     string                    `json:"new_password"`
 }
 
 func DecodeSettingsRequest(data []byte) (SettingsRequest, error) {
@@ -127,6 +153,14 @@ type SmartTrendResult struct {
 	NonNumericCount int
 }
 
+type SmartReportStatus struct {
+	LastStatus    string `json:"last_status"`
+	LastReason    string `json:"last_reason,omitempty"`
+	LastError     string `json:"last_error,omitempty"`
+	LastAttemptAt string `json:"last_attempt_at,omitempty"`
+	LastSentAt    string `json:"last_sent_at,omitempty"`
+}
+
 func (s *Service) UpdateSettings(req SettingsRequest) (*UpdateSettingsResult, *ServiceError) {
 	logx.Infof("service: UpdateSettings start disks=%d interval=%d port=%d retention=%d notify_channels=%d", len(req.Disks), req.Interval, req.Port, req.RetentionCount, len(req.NotifyChannels))
 	newInterval := req.Interval
@@ -153,6 +187,10 @@ func (s *Service) UpdateSettings(req SettingsRequest) (*UpdateSettingsResult, *S
 	if req.NotifyChannels != nil {
 		newNotify.Channels = req.NotifyChannels
 	}
+	newSmartReport := s.cfg.GetSmartReport()
+	if req.SmartReport != nil {
+		newSmartReport = *req.SmartReport
+	}
 
 	if newInterval < 60 || newInterval > 365*24*3600 {
 		logx.Warnf("service: UpdateSettings invalid interval=%d", newInterval)
@@ -169,6 +207,32 @@ func (s *Service) UpdateSettings(req SettingsRequest) (*UpdateSettingsResult, *S
 	if strings.TrimSpace(newLogPath) == "" {
 		logx.Warnf("service: UpdateSettings invalid logging_path empty")
 		return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "logging_path cannot be empty", HTTPStatus: 400}
+	}
+	newSmartReport.Mode = strings.ToLower(strings.TrimSpace(newSmartReport.Mode))
+	if newSmartReport.Mode == "" {
+		newSmartReport.Mode = config.SmartReportModeInterval
+	}
+	if newSmartReport.Mode != config.SmartReportModeInterval && newSmartReport.Mode != config.SmartReportModeCron {
+		logx.Warnf("service: UpdateSettings invalid smart_report.mode=%q", newSmartReport.Mode)
+		return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "smart_report.mode must be interval or cron", HTTPStatus: 400}
+	}
+	if newSmartReport.Mode == config.SmartReportModeInterval {
+		if newSmartReport.Interval < 300 || newSmartReport.Interval > 365*24*3600 {
+			logx.Warnf("service: UpdateSettings invalid smart_report.interval=%d", newSmartReport.Interval)
+			return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "smart_report.interval must be between 300 and 31536000 seconds", HTTPStatus: 400}
+		}
+	}
+	if newSmartReport.Mode == config.SmartReportModeCron {
+		newSmartReport.CronExpr = strings.TrimSpace(newSmartReport.CronExpr)
+		if newSmartReport.CronExpr == "" {
+			logx.Warnf("service: UpdateSettings invalid smart_report.cron_expr empty")
+			return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "smart_report.cron_expr is required when mode=cron", HTTPStatus: 400}
+		}
+		parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
+		if _, err := parser.Parse(newSmartReport.CronExpr); err != nil {
+			logx.Warnf("service: UpdateSettings invalid smart_report.cron_expr=%q err=%v", newSmartReport.CronExpr, err)
+			return nil, &ServiceError{Code: "INVALID_ARGUMENT", Message: "smart_report.cron_expr is invalid", HTTPStatus: 400}
+		}
 	}
 	for _, d := range req.Disks {
 		if !isValidDiskPath(d.Path) {
@@ -227,6 +291,7 @@ func (s *Service) UpdateSettings(req SettingsRequest) (*UpdateSettingsResult, *S
 	}
 
 	oldInterval := s.cfg.GetInterval()
+	oldSmartReport := s.cfg.GetSmartReport()
 	var newDisks []config.DiskEntry
 	if req.Disks != nil {
 		oldPaths := make(map[string]bool)
@@ -246,6 +311,7 @@ func (s *Service) UpdateSettings(req SettingsRequest) (*UpdateSettingsResult, *S
 	s.cfg.SetLogPath(newLogPath)
 	s.cfg.SetRetentionCount(newRetention)
 	s.cfg.SetNotify(newNotify)
+	s.cfg.SetSmartReport(newSmartReport)
 
 	if err := s.cfg.Save(); err != nil {
 		logx.Errorf("service: UpdateSettings save failed err=%v", err)
@@ -254,10 +320,13 @@ func (s *Service) UpdateSettings(req SettingsRequest) (*UpdateSettingsResult, *S
 	if newInterval != oldInterval {
 		s.collector.Reconfigure()
 	}
+	if newSmartReport != oldSmartReport {
+		s.reporter.Reconfigure()
+	}
 	for _, e := range newDisks {
 		s.collector.CollectDiskAsync(e)
 	}
-	logx.Infof("service: UpdateSettings done session_invalidated=%v new_disks=%d interval_changed=%v", sessionInvalidated, len(newDisks), newInterval != oldInterval)
+	logx.Infof("service: UpdateSettings done session_invalidated=%v new_disks=%d interval_changed=%v smart_report_changed=%v", sessionInvalidated, len(newDisks), newInterval != oldInterval, newSmartReport != oldSmartReport)
 	return &UpdateSettingsResult{SessionInvalidated: sessionInvalidated}, nil
 }
 
@@ -279,7 +348,33 @@ func (s *Service) TestNotifyChannel(ch config.NotifyChannel) *ServiceError {
 
 func (s *Service) CollectNow() { s.collector.CollectNow() }
 
+func (s *Service) SendSmartReportNow() *ServiceError {
+	if err := s.reporter.SendNow(); err != nil {
+		logx.Warnf("service: SendSmartReportNow failed err=%v", err)
+		return &ServiceError{Code: "UNAVAILABLE", Message: "smart report task is busy, try again later", HTTPStatus: 503}
+	}
+	return nil
+}
+
+func (s *Service) GetSmartReportStatus() SmartReportStatus {
+	raw := s.reporter.GetStatus()
+	return SmartReportStatus{
+		LastStatus:    raw.LastStatus,
+		LastReason:    raw.LastReason,
+		LastError:     raw.LastError,
+		LastAttemptAt: formatTimeOrEmpty(raw.LastAttemptAt),
+		LastSentAt:    formatTimeOrEmpty(raw.LastSentAt),
+	}
+}
+
 func (s *Service) Ping() error { return s.db.Ping() }
+
+func formatTimeOrEmpty(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
 
 func (s *Service) GetSmartHistory(disk string, limit int) ([]SmartRecordMeta, *ServiceError) {
 	logx.Debugf("service: GetSmartHistory start disk=%s limit=%d", disk, limit)

@@ -1,6 +1,13 @@
 host: 0.0.0.0
-port: 8080
+port: 18080
 interval: 3600
+smart_report:
+  enabled: false
+  mode: interval # interval | cron
+  interval: 86400
+  cron_expr: "0 9 * * *" # effective when mode=cron
+  include_healthy: true
+  send_on_startup: false
 disks:
   - path: /dev/sdb
     type: sat

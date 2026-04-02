@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/lyq1996/diskmon/internal/logx"
@@ -48,6 +49,21 @@ type Notify struct {
 	Channels []NotifyChannel `yaml:"channels,omitempty" json:"channels,omitempty"`
 }
 
+const (
+	SmartReportModeInterval = "interval"
+	SmartReportModeCron     = "cron"
+	DefaultSmartReportCron  = "0 9 * * *"
+)
+
+type SmartReportConfig struct {
+	Enabled        bool   `yaml:"enabled" json:"enabled"`
+	Mode           string `yaml:"mode" json:"mode"`
+	Interval       int    `yaml:"interval" json:"interval"`
+	CronExpr       string `yaml:"cron_expr,omitempty" json:"cron_expr,omitempty"`
+	IncludeHealthy bool   `yaml:"include_healthy" json:"include_healthy"`
+	SendOnStartup  bool   `yaml:"send_on_startup" json:"send_on_startup"`
+}
+
 type Logging struct {
 	Level string `yaml:"level,omitempty" json:"level,omitempty"`
 	Path  string `yaml:"path,omitempty" json:"path,omitempty"`
@@ -60,17 +76,18 @@ type DiskEntry struct {
 }
 
 type Config struct {
-	mu             sync.RWMutex `yaml:"-"`
-	Port           int          `yaml:"port"`
-	Host           string       `yaml:"host"`
-	Interval       int          `yaml:"interval"`
-	Disks          []DiskEntry  `yaml:"disks"`
-	DBPath         string       `yaml:"db_path"`
-	Auth           Auth         `yaml:"auth"`
-	RetentionCount int          `yaml:"retention_count"`
-	Logging        Logging      `yaml:"logging,omitempty"`
-	Notify         Notify       `yaml:"notify,omitempty"`
-	filePath       string       `yaml:"-"`
+	mu             sync.RWMutex      `yaml:"-"`
+	Port           int               `yaml:"port"`
+	Host           string            `yaml:"host"`
+	Interval       int               `yaml:"interval"`
+	Disks          []DiskEntry       `yaml:"disks"`
+	DBPath         string            `yaml:"db_path"`
+	Auth           Auth              `yaml:"auth"`
+	RetentionCount int               `yaml:"retention_count"`
+	Logging        Logging           `yaml:"logging,omitempty"`
+	Notify         Notify            `yaml:"notify,omitempty"`
+	SmartReport    SmartReportConfig `yaml:"smart_report" json:"smart_report"`
+	filePath       string            `yaml:"-"`
 }
 
 func Load(path string) (*Config, error) {
@@ -79,6 +96,14 @@ func Load(path string) (*Config, error) {
 		Interval:       3600,
 		DBPath:         "diskmon.db",
 		RetentionCount: 500,
+		SmartReport: SmartReportConfig{
+			Enabled:        false,
+			Mode:           SmartReportModeInterval,
+			Interval:       86400,
+			CronExpr:       DefaultSmartReportCron,
+			IncludeHealthy: true,
+			SendOnStartup:  false,
+		},
 		Logging: Logging{
 			Level: "info",
 			Path:  "diskmon.log",
@@ -104,6 +129,7 @@ func Load(path string) (*Config, error) {
 	if cfg.Logging.Path == "" {
 		cfg.Logging.Path = "diskmon.log"
 	}
+	cfg.SmartReport = normalizeSmartReportConfig(cfg.SmartReport)
 	cfg.filePath = path
 	if err := cfg.validateAuth(); err != nil {
 		logx.Errorf("config: auth validation failed path=%s err=%v", path, err)
@@ -291,4 +317,35 @@ func (c *Config) SetNotify(n Notify) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.Notify = n
+}
+
+func (c *Config) GetSmartReport() SmartReportConfig {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return normalizeSmartReportConfig(c.SmartReport)
+}
+
+func (c *Config) SetSmartReport(r SmartReportConfig) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.SmartReport = normalizeSmartReportConfig(r)
+}
+
+func normalizeSmartReportConfig(r SmartReportConfig) SmartReportConfig {
+	mode := strings.ToLower(strings.TrimSpace(r.Mode))
+	if mode == "" {
+		mode = SmartReportModeInterval
+	}
+	if mode != SmartReportModeInterval && mode != SmartReportModeCron {
+		mode = SmartReportModeInterval
+	}
+	r.Mode = mode
+	if r.Interval <= 0 {
+		r.Interval = 86400
+	}
+	r.CronExpr = strings.TrimSpace(r.CronExpr)
+	if r.CronExpr == "" {
+		r.CronExpr = DefaultSmartReportCron
+	}
+	return r
 }

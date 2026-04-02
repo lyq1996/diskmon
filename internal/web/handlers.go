@@ -208,6 +208,7 @@ func (h *handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 		"Port":           h.cfg.GetPort(),
 		"Host":           h.cfg.GetHost(),
 		"LogPath":        h.cfg.GetLogPath(),
+		"SmartReport":    h.cfg.GetSmartReport(),
 		"Username":       h.cfg.GetAuth().Username,
 		"RetentionCount": h.cfg.GetRetentionCount(),
 		"NotifyChannels": h.cfg.GetNotify().Channels,
@@ -329,6 +330,33 @@ func (h *handler) handleAPICollect(w http.ResponseWriter, r *http.Request) {
 	h.svc.CollectNow()
 	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]string{"status": "collecting"}})
 	logx.Infof("web: /api/collect done remote=%s", r.RemoteAddr)
+}
+
+func (h *handler) handleAPIReportSendNow(w http.ResponseWriter, r *http.Request) {
+	rid := requestIDFrom(r)
+	logx.Infof("web: /api/report/send-now start request_id=%s method=%s remote=%s", rid, r.Method, r.RemoteAddr)
+	if r.Method != http.MethodPost {
+		jsonError(w, r, "method not allowed", http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED")
+		return
+	}
+	if svcErr := h.svc.SendSmartReportNow(); svcErr != nil {
+		jsonError(w, r, svcErr.Message, svcErr.HTTPStatus, svcErr.Code)
+		return
+	}
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]string{"status": "queued"}})
+	logx.Infof("web: /api/report/send-now done request_id=%s", rid)
+}
+
+func (h *handler) handleAPIReportStatus(w http.ResponseWriter, r *http.Request) {
+	rid := requestIDFrom(r)
+	logx.Debugf("web: /api/report/status start request_id=%s method=%s remote=%s", rid, r.Method, r.RemoteAddr)
+	if r.Method != http.MethodGet {
+		jsonError(w, r, "method not allowed", http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED")
+		return
+	}
+	status := h.svc.GetSmartReportStatus()
+	writeAPI(w, http.StatusOK, apiResponse{Data: map[string]interface{}{"status": status}})
+	logx.Debugf("web: /api/report/status done request_id=%s last_status=%s", rid, status.LastStatus)
 }
 
 type notifyTestRequest struct {

@@ -28,12 +28,12 @@ func (m securityHeadersMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Requ
 	m.next.ServeHTTP(w, r)
 }
 
-func NewServer(cfg *config.Config, database *db.DB, collector *smart.Collector) *http.Server {
+func NewServer(cfg *config.Config, database *db.DB, collector *smart.Collector, reporter service.Reporter) *http.Server {
 	templates, err := initTemplates()
 	if err != nil {
 		panic(err)
 	}
-	svc := service.New(cfg, database, collector)
+	svc := service.New(cfg, database, collector, reporter)
 	h := &handler{
 		cfg:       cfg,
 		svc:       svc,
@@ -70,6 +70,8 @@ func NewServer(cfg *config.Config, database *db.DB, collector *smart.Collector) 
 	mux.HandleFunc("/api/smart/trend", requireAuth(h.handleAPISmartTrend))
 	mux.HandleFunc("/api/smart/", requireAuth(h.handleAPISmart))
 	mux.HandleFunc("/api/collect", requireAuth(h.handleAPICollect))
+	mux.HandleFunc("/api/report/send-now", requireAuth(h.handleAPIReportSendNow))
+	mux.HandleFunc("/api/report/status", requireAuth(h.handleAPIReportStatus))
 
 	return &http.Server{
 		Addr:         fmt.Sprintf("%s:%d", cfg.GetHost(), cfg.GetPort()),
