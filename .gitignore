@@ -1,0 +1,23 @@
+# Binaries
+diskmon
+tmp_diskmon
+*.exe
+*.out
+*.test
+
+# Runtime data & local config
+config.yaml
+.diskmon-cfg-*.tmp
+data/
+logs/
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.log.*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
