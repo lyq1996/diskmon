@@ -4,225 +4,507 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DiskMon - Settings</title>
-    <link rel="stylesheet" href="/static/theme.css">
-    <link rel="stylesheet" href="/static/settings.css">
+    <script src="{{asset "theme-init.js"}}"></script>
+    <link rel="stylesheet" href="{{asset "theme.css"}}">
+    <link rel="stylesheet" href="{{asset "settings.css"}}">
 </head>
 <body>
-<header>
-    <h1>&#x1F5A5; DiskMon</h1>
-    <a href="/logout">Logout</a>
+<header class="topbar">
+    <a class="brand" href="/">
+        <span class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+                <rect x="3" y="4" width="18" height="16" rx="3"></rect>
+                <circle cx="12" cy="11" r="3.5"></circle>
+                <line x1="7" y1="17" x2="10" y2="17"></line>
+                <circle cx="16.5" cy="17" r="0.8"></circle>
+            </svg>
+        </span>
+        <span class="brand-name">DiskMon</span>
+    </a>
+    <div class="topbar-actions">
+        <button type="button" class="topbar-btn" data-theme-toggle aria-pressed="false">
+            <span data-theme-label>Dark</span>
+        </button>
+        <form method="POST" action="/logout" class="logout-form">
+            <button type="submit" class="topbar-btn">Logout</button>
+        </form>
+    </div>
 </header>
-<nav>
-    <a href="/">Dashboard</a>
-    <a href="/settings" class="active">Settings</a>
+
+<nav class="subnav" aria-label="Primary">
+    <a href="/">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></svg>
+        Dashboard
+    </a>
+    <a href="/settings" class="active">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        Settings
+    </a>
 </nav>
-<div class="container">
-    <div class="card">
-        <h3>Monitored Devices</h3>
-        <table id="disk-table">
-            <thead>
-                <tr>
-                    <th>Device Path</th>
-                    <th>Type (<code>-d</code> flag)</th>
-                    <th></th>
-                </tr>
-            </thead>
-            <tbody>
-                {{range .Disks}}
-                <tr>
-                    <td><input type="text" class="disk-path" value="{{.Path}}" placeholder="/dev/sda"></td>
-                    <td><input type="text" class="disk-type" value="{{.Type}}" placeholder="sat / nvme / scsi"></td>
-                    <td><button class="btn btn-danger btn-sm" onclick="removeRow(this)">Remove</button></td>
-                </tr>
-                {{end}}
-            </tbody>
-        </table>
-        <button class="btn btn-secondary btn-sm" style="margin-top:10px" onclick="addRow()">+ Add Device</button>
-    </div>
 
-    <div class="card">
-        <h3>Collection Interval</h3>
-        <div class="form-group">
-            <label for="interval">Interval (seconds)</label>
-            <input type="number" id="interval" value="{{.Interval}}" min="60" step="60">
-        </div>
-        <div class="form-group">
-            <label for="retention">Max Records per Disk <span style="font-weight:400;color:#999">(older records are pruned automatically)</span></label>
-            <input type="number" id="retention" value="{{.RetentionCount}}" min="10" step="10">
-        </div>
-    </div>
+<main class="container">
+    <div class="settings-grid" id="settings-root" data-multi-disk-prefixes="{{.MultiDiskPrefixes}}">
+        <section class="card">
+            <div class="card-header">
+                <h3>Monitored Devices</h3>
+                <span class="card-subtitle">Supports /dev/disk/by-id, RAID multi-disk (-d megaraid,0 / cciss,0), and standby protection (-n standby)</span>
+            </div>
+            <div class="settings-table-wrap">
+                <table id="disk-table" class="settings-table">
+                    <thead>
+                        <tr>
+                            <th>Label / Bay</th>
+                            <th>Device Path</th>
+                            <th>Type (<code class="code-pill">-d</code>)</th>
+                            <th>Power Mode (<code class="code-pill">-n</code>)</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {{if .Disks}}
+                        {{range .Disks}}
+                        <tr class="disk-row">
+                            <td data-label="Label / Bay"><input type="text" class="disk-label" value="{{.Label}}" placeholder="Bay 1"></td>
+                            <td data-label="Device Path"><input type="text" class="disk-path mono" value="{{.Path}}" placeholder="/dev/disk/by-id/... or /dev/sda"></td>
+                            <td data-label="Type (-d)"><input type="text" class="disk-type mono" value="{{.Type}}" placeholder="sat / nvme / megaraid,0"></td>
+                            <td data-label="Power Mode (-n)">
+                                <select class="disk-power-mode" aria-label="Power mode">
+                                    <option value="" {{if eq .PowerMode ""}}selected{{end}}>Always Active</option>
+                                    <option value="standby" {{if eq .PowerMode "standby"}}selected{{end}}>Standby (-n standby)</option>
+                                    <option value="idle" {{if eq .PowerMode "idle"}}selected{{end}}>Idle (-n idle)</option>
+                                    <option value="sleep" {{if eq .PowerMode "sleep"}}selected{{end}}>Sleep (-n sleep)</option>
+                                </select>
+                            </td>
+                            <td data-label="Action"><button class="btn btn-danger btn-sm" type="button" data-action="remove-disk">Remove</button></td>
+                        </tr>
+                        {{end}}
+                        {{else}}
+                        <tr data-empty-row="disk">
+                            <td colspan="5" class="empty-row-cell">No devices configured yet. Click "+ Add Device" or "Scan Disks" below.</td>
+                        </tr>
+                        {{end}}
+                    </tbody>
+                </table>
+            </div>
+            <div class="table-actions-bar">
+                <button class="btn btn-secondary btn-sm" id="add-disk-btn" type="button">+ Add Device</button>
+                <button class="btn btn-secondary btn-sm" id="scan-disks-btn" type="button">Scan Disks</button>
+                <span id="scan-status" class="hint-text" role="status" aria-live="polite"></span>
+            </div>
+            <div id="scan-results" class="scan-results-panel is-hidden"></div>
+        </section>
 
-    <div class="card">
-        <h3>SMART Periodic Report</h3>
-        <div class="form-group">
-            <label class="toggle-label" for="smart-report-enabled">
-                <input type="checkbox" id="smart-report-enabled" {{if .SmartReport.Enabled}}checked{{end}}>
-                Enable periodic SMART report push
-            </label>
-        </div>
-        <div class="form-group">
-            <label for="smart-report-mode">Send Mode</label>
-            <select id="smart-report-mode" onchange="onSmartReportModeChange()">
-                <option value="interval" {{if eq .SmartReport.Mode "interval"}}selected{{end}}>Interval</option>
-                <option value="cron" {{if eq .SmartReport.Mode "cron"}}selected{{end}}>Cron</option>
-            </select>
-        </div>
-        <div class="form-group">
-            <div id="smart-report-interval-group">
-                <label for="smart-report-interval">Report Interval (seconds)</label>
-                <input type="number" id="smart-report-interval" value="{{.SmartReport.Interval}}" min="300" step="300">
-                <div class="hint-text" style="margin-top:8px;">Minimum 300 seconds. Recommended 3600+.</div>
+        <section class="card">
+            <div class="card-header">
+                <h3>Collection &amp; Retention</h3>
+                <span class="card-subtitle">Polling cadence and SQLite history budget</span>
             </div>
-            <div id="smart-report-cron-group">
-                <label for="smart-report-cron-expr">Cron Expression</label>
-                <input type="text" id="smart-report-cron-expr" value="{{.SmartReport.CronExpr}}" placeholder="0 9 * * *">
-                <div class="hint-text" style="margin-top:8px;">Use standard 5-field cron (minute hour day month weekday). Example: 0 9 * * *.</div>
+            <div class="form-grid-2">
+                <div class="form-group">
+                    <label for="interval">Interval (seconds)</label>
+                    <input type="number" id="interval" value="{{.Interval}}" min="60" step="60">
+                    <div class="hint-text">Minimum 60 seconds. Takes effect immediately on save.</div>
+                </div>
+                <div class="form-group">
+                    <label for="retention">Max Records per Disk</label>
+                    <input type="number" id="retention" value="{{.RetentionCount}}" min="10" step="10">
+                    <div class="hint-text">Older snapshots beyond this cap are pruned automatically.</div>
+                </div>
             </div>
-        </div>
-        <div class="form-group">
-            <label class="toggle-label" for="smart-report-include-healthy">
-                <input type="checkbox" id="smart-report-include-healthy" {{if .SmartReport.IncludeHealthy}}checked{{end}}>
-                Include healthy disks in report details
-            </label>
-        </div>
-        <div class="form-group">
-            <label class="toggle-label" for="smart-report-send-on-startup">
-                <input type="checkbox" id="smart-report-send-on-startup" {{if .SmartReport.SendOnStartup}}checked{{end}}>
-                Send report on service startup
-            </label>
-        </div>
-        <div style="display:flex;align-items:center;gap:10px;">
-            <button class="btn btn-secondary btn-sm" id="smart-report-send-btn" type="button" onclick="sendSmartReportNow()">Send Report Now</button>
-            <span id="smart-report-status" class="hint-text" role="status" aria-live="polite"></span>
-        </div>
-        <div class="report-status-panel" aria-live="polite">
-            <div class="report-status-head">Last Report Status</div>
-            <div class="report-status-row">
-                <span>Status</span>
-                <span id="report-last-status" class="report-status-badge report-status-idle">idle</span>
-            </div>
-            <div class="report-status-row">
-                <span>Reason</span>
-                <span id="report-last-reason">-</span>
-            </div>
-            <div class="report-status-row">
-                <span>Last Attempt</span>
-                <span id="report-last-attempt">-</span>
-            </div>
-            <div class="report-status-row">
-                <span>Last Sent</span>
-                <span id="report-last-sent">-</span>
-            </div>
-            <div class="report-status-row" id="report-last-error-row">
-                <span>Error</span>
-                <span id="report-last-error">-</span>
-            </div>
-        </div>
-    </div>
+        </section>
 
-    <div class="card">
-        <h3>Server</h3>
-        <div class="form-group">
-            <label for="host">Listen IP (Host) <span style="font-weight:400;color:#999">(leave blank for all interfaces)</span></label>
-            <input type="text" id="host" value="{{.Host}}" placeholder="0.0.0.0">
-        </div>
-        <div class="form-group">
-            <label for="logging-path">Log File Path</label>
-            <input type="text" id="logging-path" value="{{.LogPath}}" placeholder="./logs/diskmon.log">
-        </div>
-        <div class="form-group">
-            <label for="port">Port</label>
-            <input type="number" id="port" value="{{.Port}}" min="1" max="65535" step="1">
-            <div style="margin-top:8px;font-size:.85rem;color:#c0392b;font-weight:600;">⚠ Server changes require service restart to take effect.</div>
-        </div>
-    </div>
+        <section class="card">
+            <div class="card-header">
+                <h3>Health Alert Rules</h3>
+                <span class="card-subtitle">Temperature thresholds, bad-sector growth, NVMe wear, and collection failure alerts</span>
+            </div>
+            <div class="form-grid-3">
+                <div class="form-group">
+                    <label for="alert-temp-warn">HDD/SATA Warn (°C)</label>
+                    <input type="number" id="alert-temp-warn" value="{{.Alerts.TempWarnC}}" min="20" max="120" step="1">
+                </div>
+                <div class="form-group">
+                    <label for="alert-temp-crit">HDD/SATA Critical (°C)</label>
+                    <input type="number" id="alert-temp-crit" value="{{.Alerts.TempCritC}}" min="20" max="130" step="1">
+                </div>
+                <div class="form-group">
+                    <label for="alert-nvme-wear">NVMe Wear Warn (%)</label>
+                    <input type="number" id="alert-nvme-wear" value="{{.Alerts.NVMeWearWarnPct}}" min="1" max="100" step="1">
+                </div>
+            </div>
+            <div class="form-grid-3">
+                <div class="form-group">
+                    <label for="alert-nvme-temp-warn">NVMe Warn (°C)</label>
+                    <input type="number" id="alert-nvme-temp-warn" value="{{.Alerts.NVMeTempWarnC}}" min="20" max="120" step="1">
+                </div>
+                <div class="form-group">
+                    <label for="alert-nvme-temp-crit">NVMe Critical (°C)</label>
+                    <input type="number" id="alert-nvme-temp-crit" value="{{.Alerts.NVMeTempCritC}}" min="20" max="130" step="1">
+                </div>
+                <div class="form-group">
+                    <label for="alert-cooldown">Alert Cooldown (minutes)</label>
+                    <input type="number" id="alert-cooldown" value="{{.Alerts.CooldownMinutes}}" min="1" max="10080" step="5">
+                </div>
+            </div>
+            <div class="form-grid-3">
+                <div class="form-group">
+                    <label for="alert-fail-threshold">Collect Failure Threshold</label>
+                    <input type="number" id="alert-fail-threshold" value="{{.Alerts.CollectFailThreshold}}" min="1" max="100" step="1">
+                </div>
+                <div class="form-group">
+                    <label class="toggle-label" for="alert-attr-increase">
+                        <input type="checkbox" id="alert-attr-increase" {{if .Alerts.AlertOnAttrIncrease}}checked{{end}}>
+                        Alert on bad-sector / media error increase
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label class="toggle-label" for="alert-collect-fail">
+                        <input type="checkbox" id="alert-collect-fail" {{if .Alerts.AlertOnCollectFail}}checked{{end}}>
+                        Alert on consecutive collection failures
+                    </label>
+                </div>
+            </div>
+        </section>
 
-    <div class="card">
-        <h3>Message Channels</h3>
-        <table id="channel-table">
-            <thead>
-                <tr>
-                    <th>Name</th>
-                    <th>Type</th>
-                    <th>Enabled</th>
-                    <th>Config</th>
-                    <th>Action</th>
-                </tr>
-            </thead>
-            <tbody>
-                {{if .NotifyChannels}}
-                {{range .NotifyChannels}}
-                <tr class="channel-row" data-type="{{.Type}}">
-                    <td>
-                        <input type="hidden" class="channel-id" value="{{.ID}}">
-                        <input type="text" class="channel-name" value="{{.Name}}" placeholder="Ops Channel">
-                    </td>
-                    <td>
-                        <select class="channel-type" onchange="onChannelTypeChange(this)">
-                            <option value="webhook" {{if eq .Type "webhook"}}selected{{end}}>Webhook</option>
-                            <option value="wecom_app" {{if eq .Type "wecom_app"}}selected{{end}}>WeCom App</option>
-                        </select>
-                    </td>
-                    <td>
-                        <input type="checkbox" class="channel-enabled" {{if .Enabled}}checked{{end}}>
-                    </td>
-                    <td>
-                        <div class="channel-config webhook-config">
-                            <input type="text" class="channel-webhook-url" value="{{.Config.Webhook.URL}}" placeholder="https://example.com/disk-alert">
+        <section class="card">
+            <div class="card-header">
+                <h3>SMART Periodic Report</h3>
+                <span class="card-subtitle">Scheduled summary reports sent via enabled channels</span>
+            </div>
+            <div class="form-group">
+                <label class="toggle-label" for="smart-report-enabled">
+                    <input type="checkbox" id="smart-report-enabled" {{if .SmartReport.Enabled}}checked{{end}}>
+                    Enable periodic SMART report push
+                </label>
+            </div>
+            <div class="form-grid-2">
+                <div class="form-group">
+                    <label for="smart-report-mode">Schedule Mode</label>
+                    <select id="smart-report-mode">
+                        <option value="interval" {{if eq .SmartReport.Mode "interval"}}selected{{end}}>Interval</option>
+                        <option value="cron" {{if eq .SmartReport.Mode "cron"}}selected{{end}}>Cron</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <div id="smart-report-interval-group">
+                        <label for="smart-report-interval">Report Interval (seconds)</label>
+                        <input type="number" id="smart-report-interval" value="{{.SmartReport.Interval}}" min="300" step="300">
+                        <div class="hint-text">Minimum 300 seconds. Recommended 3600+.</div>
+                    </div>
+                    <div id="smart-report-cron-group" class="is-hidden">
+                        <label for="smart-report-cron-expr">Cron Expression</label>
+                        <input type="text" id="smart-report-cron-expr" value="{{.SmartReport.CronExpr}}" placeholder="0 9 * * *">
+                        <div class="preset-row" aria-label="Cron presets">
+                            <button type="button" class="preset-chip" data-cron="0 9 * * *">Daily 09:00</button>
+                            <button type="button" class="preset-chip" data-cron="0 0 * * *">Daily 00:00</button>
+                            <button type="button" class="preset-chip" data-cron="0 9 * * 1">Weekly Mon 09:00</button>
+                            <button type="button" class="preset-chip" data-cron="0 */6 * * *">Every 6h</button>
                         </div>
-                        <div class="channel-config wecom-config">
-                            <input type="text" class="channel-wecom-corp-id" value="{{.Config.WeComApp.CorpID}}" placeholder="CorpID">
-                            <input type="number" class="channel-wecom-agent-id" value="{{.Config.WeComApp.AgentID}}" placeholder="AgentID" min="1" step="1">
-                            <input type="text" class="channel-wecom-secret" value="{{.Config.WeComApp.Secret}}" placeholder="Secret">
-                            <input type="text" class="channel-wecom-to-user" value="{{.Config.WeComApp.ToUser}}" placeholder="ToUser, e.g. @all">
-                            <input type="text" class="channel-wecom-to-party" value="{{.Config.WeComApp.ToParty}}" placeholder="ToParty (optional)">
-                            <input type="text" class="channel-wecom-to-tag" value="{{.Config.WeComApp.ToTag}}" placeholder="ToTag (optional)">
-                            <select class="channel-wecom-msg-type">
-                                <option value="text" {{if eq .Config.WeComApp.MsgType "text"}}selected{{end}}>text</option>
-                                <option value="markdown" {{if eq .Config.WeComApp.MsgType "markdown"}}selected{{end}}>markdown</option>
-                            </select>
-                        </div>
-                    </td>
-                    <td>
-                        <button class="btn btn-secondary btn-sm" type="button" onclick="testChannel(this)">Test</button>
-                        <button class="btn btn-danger btn-sm" type="button" onclick="removeChannelRow(this)">Remove</button>
-                    </td>
-                </tr>
-                {{end}}
-                {{else}}
-                <tr>
-                    <td colspan="5" class="hint-text" style="padding:12px 8px;">No channels configured yet. Click "+ Add Channel" to create one.</td>
-                </tr>
-                {{end}}
-            </tbody>
-        </table>
-        <div style="margin-top:10px;display:flex;align-items:center;gap:10px;">
-            <button class="btn btn-secondary btn-sm" type="button" onclick="addChannelRow()">+ Add Channel</button>
-            <span id="channel-test-status" class="hint-text"></span>
-        </div>
-    </div>
+                        <div class="hint-text">Standard 5-field cron evaluated in server timezone.</div>
+                    </div>
+                </div>
+            </div>
+            <div class="form-grid-2">
+                <div class="form-group">
+                    <label class="toggle-label" for="smart-report-include-healthy">
+                        <input type="checkbox" id="smart-report-include-healthy" {{if .SmartReport.IncludeHealthy}}checked{{end}}>
+                        Include healthy disks in report details
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label class="toggle-label" for="smart-report-send-on-startup">
+                        <input type="checkbox" id="smart-report-send-on-startup" {{if .SmartReport.SendOnStartup}}checked{{end}}>
+                        Send report on service startup
+                    </label>
+                </div>
+            </div>
+            <div class="report-actions">
+                <button class="btn btn-secondary btn-sm" id="smart-report-send-btn" type="button">Send Report Now</button>
+                <span id="smart-report-status" class="hint-text" role="status" aria-live="polite"></span>
+            </div>
+            <div class="report-status-panel" aria-live="polite">
+                <div class="report-status-head">
+                    <span>Scheduler Status</span>
+                    <button type="button" class="btn btn-ghost btn-sm" id="report-status-refresh-btn">Refresh</button>
+                </div>
+                <div class="report-status-row">
+                    <span>Server Timezone</span>
+                    <span id="report-server-tz" class="mono">{{.ServerTimezone}}</span>
+                </div>
+                <div class="report-status-row">
+                    <span>Last Status</span>
+                    <span id="report-last-status" class="report-status-badge report-status-idle">idle</span>
+                </div>
+                <div class="report-status-row">
+                    <span>Reason</span>
+                    <span id="report-last-reason">-</span>
+                </div>
+                <div class="report-status-row">
+                    <span>Next Scheduled Run</span>
+                    <span id="report-next-run" class="tabular">-</span>
+                </div>
+                <div class="report-status-row">
+                    <span>Last Attempt</span>
+                    <span id="report-last-attempt" class="tabular">-</span>
+                </div>
+                <div class="report-status-row">
+                    <span>Last Sent</span>
+                    <span id="report-last-sent" class="tabular">-</span>
+                </div>
+                <div class="report-status-row is-hidden" id="report-last-error-row">
+                    <span>Details / Error</span>
+                    <span id="report-last-error">-</span>
+                </div>
+            </div>
+        </section>
 
-    <div class="card">
-        <h3>Account</h3>
-        <div class="form-group">
-            <label for="new-username">Username</label>
-            <input type="text" id="new-username" value="{{.Username}}" autocomplete="username">
-        </div>
-        <div class="form-group">
-            <label for="current-password">Current Password </label>
-            <input type="password" id="current-password" autocomplete="current-password">
-        </div>
-        <div class="form-group">
-            <label for="new-password">New Password </label>
-            <input type="password" id="new-password" autocomplete="new-password">
-        </div>
-    </div>
+        <section class="card">
+            <div class="card-header">
+                <h3>Notification Channels</h3>
+                <span class="card-subtitle">Webhook, WeCom App, Telegram, Email (SMTP), DingTalk, Feishu, and Bark</span>
+            </div>
+            <div class="settings-table-wrap">
+                <table id="channel-table" class="settings-table">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Enabled</th>
+                            <th>Configuration</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {{if .NotifyChannels}}
+                        {{range .NotifyChannels}}
+                        <tr class="channel-row" data-type="{{.Type}}">
+                            <td data-label="Name">
+                                <input type="hidden" class="channel-id" value="{{.ID}}">
+                                <input type="text" class="channel-name" value="{{.Name}}" placeholder="Ops Channel">
+                            </td>
+                            <td data-label="Type">
+                                <select class="channel-type" aria-label="Channel type">
+                                    <option value="webhook" {{if eq .Type "webhook"}}selected{{end}}>Webhook</option>
+                                    <option value="wecom_app" {{if eq .Type "wecom_app"}}selected{{end}}>WeCom App</option>
+                                    <option value="telegram" {{if eq .Type "telegram"}}selected{{end}}>Telegram</option>
+                                    <option value="smtp" {{if eq .Type "smtp"}}selected{{end}}>Email (SMTP)</option>
+                                    <option value="dingtalk" {{if eq .Type "dingtalk"}}selected{{end}}>DingTalk</option>
+                                    <option value="feishu" {{if eq .Type "feishu"}}selected{{end}}>Feishu</option>
+                                    <option value="bark" {{if eq .Type "bark"}}selected{{end}}>Bark</option>
+                                </select>
+                            </td>
+                            <td data-label="Enabled">
+                                <input type="checkbox" class="channel-enabled" aria-label="Channel enabled" {{if .Enabled}}checked{{end}}>
+                            </td>
+                            <td data-label="Configuration">
+                                <div class="channel-config webhook-config">
+                                    <input type="text" class="channel-webhook-url" value="{{.Config.Webhook.URL}}" placeholder="https://example.com/disk-alert">
+                                </div>
+                                <div class="channel-config wecom-config">
+                                    <input type="text" class="channel-wecom-corp-id" value="{{.Config.WeComApp.CorpID}}" placeholder="CorpID">
+                                    <input type="number" class="channel-wecom-agent-id" value="{{if gt .Config.WeComApp.AgentID 0}}{{.Config.WeComApp.AgentID}}{{end}}" placeholder="AgentID" min="1" step="1">
+                                    <div>
+                                        <div class="secret-field-wrap">
+                                            <input type="password" class="channel-wecom-secret" value="" data-secret-configured="{{if and (eq .Type "wecom_app") .SecretConfigured}}true{{else}}false{{end}}" data-configured-placeholder="Leave blank to keep secret" data-default-placeholder="Secret" placeholder="{{if and (eq .Type "wecom_app") .SecretConfigured}}Leave blank to keep secret{{else}}Secret{{end}}" autocomplete="new-password">
+                                            <button type="button" class="secret-toggle-btn" data-action="toggle-secret" aria-label="Toggle secret visibility" aria-pressed="false">Show</button>
+                                        </div>
+                                        {{if and (eq .Type "wecom_app") .SecretConfigured}}<span class="secret-saved-badge">Secret configured</span>{{end}}
+                                    </div>
+                                    <input type="text" class="channel-wecom-to-user" value="{{.Config.WeComApp.ToUser}}" placeholder="ToUser, e.g. @all">
+                                    <input type="text" class="channel-wecom-to-party" value="{{.Config.WeComApp.ToParty}}" placeholder="ToParty (optional)">
+                                    <input type="text" class="channel-wecom-to-tag" value="{{.Config.WeComApp.ToTag}}" placeholder="ToTag (optional)">
+                                    <select class="channel-wecom-msg-type" aria-label="WeCom message type">
+                                        <option value="text" {{if eq .Config.WeComApp.MsgType "text"}}selected{{end}}>text</option>
+                                        <option value="markdown" {{if eq .Config.WeComApp.MsgType "markdown"}}selected{{end}}>markdown</option>
+                                    </select>
+                                </div>
+                                <div class="channel-config telegram-config">
+                                    <div>
+                                        <div class="secret-field-wrap">
+                                            <input type="password" class="channel-tg-token" value="" data-secret-configured="{{if and (eq .Type "telegram") .SecretConfigured}}true{{else}}false{{end}}" data-configured-placeholder="Leave blank to keep bot token" data-default-placeholder="Bot Token" placeholder="{{if and (eq .Type "telegram") .SecretConfigured}}Leave blank to keep bot token{{else}}Bot Token{{end}}" autocomplete="new-password">
+                                            <button type="button" class="secret-toggle-btn" data-action="toggle-secret" aria-label="Toggle bot token visibility" aria-pressed="false">Show</button>
+                                        </div>
+                                        {{if and (eq .Type "telegram") .SecretConfigured}}<span class="secret-saved-badge">Secret configured</span>{{end}}
+                                    </div>
+                                    <input type="text" class="channel-tg-chat-id" value="{{.Config.Telegram.ChatID}}" placeholder="Chat ID">
+                                    <input type="text" class="channel-tg-api-base" value="{{.Config.Telegram.APIBase}}" placeholder="API Base (optional)">
+                                </div>
+                                <div class="channel-config smtp-config">
+                                    <input type="text" class="channel-smtp-host" value="{{.Config.SMTP.Host}}" placeholder="SMTP Host">
+                                    <input type="number" class="channel-smtp-port" value="{{if gt .Config.SMTP.Port 0}}{{.Config.SMTP.Port}}{{end}}" placeholder="Port (587)" min="1" max="65535" step="1">
+                                    <input type="text" class="channel-smtp-user" value="{{.Config.SMTP.Username}}" placeholder="Username">
+                                    <div>
+                                        <div class="secret-field-wrap">
+                                            <input type="password" class="channel-smtp-pass" value="" data-secret-configured="{{if and (eq .Type "smtp") .SecretConfigured}}true{{else}}false{{end}}" data-configured-placeholder="Leave blank to keep password" data-default-placeholder="Password" placeholder="{{if and (eq .Type "smtp") .SecretConfigured}}Leave blank to keep password{{else}}Password{{end}}" autocomplete="new-password">
+                                            <button type="button" class="secret-toggle-btn" data-action="toggle-secret" aria-label="Toggle password visibility" aria-pressed="false">Show</button>
+                                        </div>
+                                        {{if and (eq .Type "smtp") .SecretConfigured}}<span class="secret-saved-badge">Secret configured</span>{{end}}
+                                    </div>
+                                    <input type="text" class="channel-smtp-from" value="{{.Config.SMTP.From}}" placeholder="From Email">
+                                    <input type="text" class="channel-smtp-to" value="{{.Config.SMTP.To}}" placeholder="To Emails (comma-separated)">
+                                    <label class="toggle-label">
+                                        <input type="checkbox" class="channel-smtp-tls" {{if .Config.SMTP.UseTLS}}checked{{end}}>
+                                        Use TLS / STARTTLS
+                                    </label>
+                                </div>
+                                <div class="channel-config dingtalk-config">
+                                    <input type="text" class="channel-dingtalk-url" value="{{.Config.DingTalk.WebhookURL}}" placeholder="DingTalk Webhook URL">
+                                    <div>
+                                        <div class="secret-field-wrap">
+                                            <input type="password" class="channel-dingtalk-secret" value="" data-secret-configured="{{if and (eq .Type "dingtalk") .SecretConfigured}}true{{else}}false{{end}}" data-configured-placeholder="Leave blank to keep secret" data-default-placeholder="Signing Secret (optional)" placeholder="{{if and (eq .Type "dingtalk") .SecretConfigured}}Leave blank to keep secret{{else}}Signing Secret (optional){{end}}" autocomplete="new-password">
+                                            <button type="button" class="secret-toggle-btn" data-action="toggle-secret" aria-label="Toggle secret visibility" aria-pressed="false">Show</button>
+                                        </div>
+                                        {{if and (eq .Type "dingtalk") .SecretConfigured}}<span class="secret-saved-badge">Secret configured</span>{{end}}
+                                    </div>
+                                </div>
+                                <div class="channel-config feishu-config">
+                                    <input type="text" class="channel-feishu-url" value="{{.Config.Feishu.WebhookURL}}" placeholder="Feishu Webhook URL">
+                                    <div>
+                                        <div class="secret-field-wrap">
+                                            <input type="password" class="channel-feishu-secret" value="" data-secret-configured="{{if and (eq .Type "feishu") .SecretConfigured}}true{{else}}false{{end}}" data-configured-placeholder="Leave blank to keep secret" data-default-placeholder="Signing Secret (optional)" placeholder="{{if and (eq .Type "feishu") .SecretConfigured}}Leave blank to keep secret{{else}}Signing Secret (optional){{end}}" autocomplete="new-password">
+                                            <button type="button" class="secret-toggle-btn" data-action="toggle-secret" aria-label="Toggle secret visibility" aria-pressed="false">Show</button>
+                                        </div>
+                                        {{if and (eq .Type "feishu") .SecretConfigured}}<span class="secret-saved-badge">Secret configured</span>{{end}}
+                                    </div>
+                                </div>
+                                <div class="channel-config bark-config">
+                                    <input type="text" class="channel-bark-url" value="{{.Config.Bark.ServerURL}}" placeholder="Server URL (https://api.day.app)">
+                                    <div>
+                                        <div class="secret-field-wrap">
+                                            <input type="password" class="channel-bark-key" value="" data-secret-configured="{{if and (eq .Type "bark") .SecretConfigured}}true{{else}}false{{end}}" data-configured-placeholder="Leave blank to keep device key" data-default-placeholder="Device Key" placeholder="{{if and (eq .Type "bark") .SecretConfigured}}Leave blank to keep device key{{else}}Device Key{{end}}" autocomplete="new-password">
+                                            <button type="button" class="secret-toggle-btn" data-action="toggle-secret" aria-label="Toggle device key visibility" aria-pressed="false">Show</button>
+                                        </div>
+                                        {{if and (eq .Type "bark") .SecretConfigured}}<span class="secret-saved-badge">Secret configured</span>{{end}}
+                                    </div>
+                                    <input type="text" class="channel-bark-group" value="{{.Config.Bark.Group}}" placeholder="Group (DiskMon)">
+                                </div>
+                            </td>
+                            <td data-label="Actions">
+                                <div class="channel-action-group">
+                                    <button class="btn btn-secondary btn-sm" type="button" data-action="test-channel">Test</button>
+                                    <button class="btn btn-danger btn-sm" type="button" data-action="remove-channel">Remove</button>
+                                </div>
+                            </td>
+                        </tr>
+                        {{end}}
+                        {{else}}
+                        <tr data-empty-row="channel">
+                            <td colspan="5" class="empty-row-cell">No channels configured yet. Click "+ Add Channel" to create one.</td>
+                        </tr>
+                        {{end}}
+                    </tbody>
+                </table>
+            </div>
+            <div class="table-actions-bar">
+                <button class="btn btn-secondary btn-sm" id="add-channel-btn" type="button">+ Add Channel</button>
+                <span id="channel-test-status" class="hint-text" role="status" aria-live="polite"></span>
+            </div>
+        </section>
 
-    <div style="margin-bottom:24px">
-        <button class="btn btn-primary" onclick="saveSettings()" id="save-btn" type="button">Save Settings</button>
-        <span id="save-status" role="status" aria-live="polite"></span>
+        <section class="card">
+            <div class="card-header">
+                <h3>Server, Logging &amp; Prometheus Metrics</h3>
+                <span class="card-subtitle">HTTP listener, hot-reloadable log level, reverse proxy trust, and /metrics export</span>
+            </div>
+            <div class="form-grid-2">
+                <div class="form-group">
+                    <label for="host">Listen IP (Host) <span class="label-hint">(blank for all interfaces)</span></label>
+                    <input type="text" id="host" class="mono" value="{{.Host}}" placeholder="0.0.0.0">
+                </div>
+                <div class="form-group">
+                    <label for="port">Port</label>
+                    <input type="number" id="port" value="{{.Port}}" min="1" max="65535" step="1">
+                </div>
+            </div>
+            <div class="form-grid-2">
+                <div class="form-group">
+                    <label for="logging-path">Log File Path</label>
+                    <input type="text" id="logging-path" class="mono" value="{{.LogPath}}" placeholder="./logs/diskmon.log">
+                </div>
+                <div class="form-group">
+                    <label for="logging-level">Log Level <span class="label-hint">(takes effect immediately)</span></label>
+                    <select id="logging-level">
+                        <option value="debug" {{if eq .LogLevel "debug"}}selected{{end}}>debug</option>
+                        <option value="info" {{if eq .LogLevel "info"}}selected{{end}}>info</option>
+                        <option value="warn" {{if eq .LogLevel "warn"}}selected{{end}}>warn</option>
+                        <option value="error" {{if eq .LogLevel "error"}}selected{{end}}>error</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="trusted-proxies">Trusted Reverse Proxies <span class="label-hint">(comma-separated IP / CIDR for real client IP rate limiting)</span></label>
+                <input type="text" id="trusted-proxies" class="mono" value="{{.TrustedProxiesText}}" placeholder="127.0.0.1, 10.0.0.0/8, 172.16.0.0/12">
+            </div>
+            <div class="form-grid-2">
+                <div class="form-group">
+                    <label class="toggle-label" for="metrics-enabled">
+                        <input type="checkbox" id="metrics-enabled" {{if .Metrics.Enabled}}checked{{end}}>
+                        Enable Prometheus <code class="code-pill">/metrics</code> endpoint
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label class="toggle-label" for="metrics-public">
+                        <input type="checkbox" id="metrics-public" {{if .Metrics.Public}}checked{{end}}>
+                        Allow unauthenticated <code class="code-pill">/metrics</code> scrape
+                    </label>
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="metrics-token">Prometheus Scrape Bearer Token <span class="label-hint">(optional)</span></label>
+                <div class="secret-field-wrap">
+                    <input type="password" id="metrics-token" value="" data-secret-configured="{{if .MetricsTokenConfigured}}true{{else}}false{{end}}" placeholder="{{if .MetricsTokenConfigured}}Leave blank to keep existing token{{else}}Optional bearer token for Authorization header{{end}}" autocomplete="new-password">
+                    <button type="button" class="secret-toggle-btn" data-action="toggle-secret" aria-label="Toggle metrics token visibility" aria-pressed="false">Show</button>
+                </div>
+                <label class="toggle-label{{if not .MetricsTokenConfigured}} is-hidden{{end}}" id="clear-metrics-token-wrap">
+                    <input type="checkbox" id="clear-metrics-token">
+                    Clear saved metrics token
+                </label>
+            </div>
+            <div class="table-actions-bar">
+                <button type="button" class="btn btn-secondary btn-sm" id="view-logs-btn">View Recent Logs</button>
+            </div>
+            <div id="log-viewer-panel" class="log-viewer-panel is-hidden">
+                <div class="log-viewer-head">
+                    <span>Recent Log Tail (sanitized)</span>
+                    <button type="button" class="btn btn-ghost btn-sm" id="close-logs-btn">Close</button>
+                </div>
+                <pre id="log-viewer-pre" class="log-viewer-pre"></pre>
+            </div>
+            <div class="warning-banner">Listen IP, port, and log file path changes require a service restart to take effect.</div>
+        </section>
+
+        <section class="card">
+            <div class="card-header">
+                <h3>Account</h3>
+                <span class="card-subtitle">Update administrator username or password</span>
+            </div>
+            <div class="form-group">
+                <label for="new-username">Username</label>
+                <input type="text" id="new-username" value="{{.Username}}" data-initial="{{.Username}}" autocomplete="username">
+            </div>
+            <div class="form-grid-2">
+                <div class="form-group">
+                    <label for="current-password">Current Password</label>
+                    <input type="password" id="current-password" autocomplete="current-password" placeholder="Required to update credentials">
+                </div>
+                <div class="form-group">
+                    <label for="new-password">New Password <span class="label-hint">(optional, min 6 chars)</span></label>
+                    <input type="password" id="new-password" autocomplete="new-password" placeholder="Leave blank to keep password">
+                </div>
+            </div>
+        </section>
+
+        <div class="save-bar">
+            <div class="save-bar-left">
+                <button class="btn btn-primary" id="save-btn" type="button">Save Settings</button>
+                <span id="dirty-pill" class="dirty-pill is-hidden">Unsaved changes</span>
+                <span id="save-status" role="status" aria-live="polite"></span>
+            </div>
+        </div>
     </div>
-</div>
-    <script src="/static/settings.js" defer></script>
+</main>
+
+<script src="{{asset "common.js"}}" defer></script>
+<script src="{{asset "settings.js"}}" defer></script>
 </body>
 </html>

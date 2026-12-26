@@ -9,13 +9,11 @@ import (
 	"github.com/lyq1996/diskmon/internal/logx"
 )
 
-// Notifier is implemented by anything that can alert when a disk SMART check fails.
 type Notifier interface {
 	NotifyFailed(disk string)
 	NotifyRecovered(disk string)
 }
 
-// Noop silently discards all notifications.
 type Noop struct{}
 
 func (Noop) NotifyFailed(string)    {}
@@ -26,62 +24,62 @@ type DynamicNotifier struct {
 }
 
 func NewDynamicNotifier(getNotify func() config.Notify) *DynamicNotifier {
+	return NewDynamicNotifierWithDispatcher(NewDispatcher(getNotify))
+}
+
+func NewDynamicNotifierWithDispatcher(dispatcher *Dispatcher) *DynamicNotifier {
 	return &DynamicNotifier{
-		dispatcher: NewDispatcher(getNotify),
+		dispatcher: dispatcher,
 	}
 }
 
 func (n *DynamicNotifier) NotifyFailed(disk string) {
-	if n == nil || n.dispatcher == nil {
-		logx.Warnf("notify: NotifyFailed ignored dispatcher_not_ready disk=%s", disk)
-		return
-	}
-	logx.Warnf("notify: NotifyFailed enqueue disk=%s", disk)
-	n.dispatcher.DispatchAsync(context.Background(), Message{
-		Disk:       disk,
-		Status:     "FAILED",
-		Title:      "Disk SMART Alert",
-		Body:       fmt.Sprintf("Disk %s reported SMART failure", disk),
-		OccurredAt: time.Now().UTC(),
-	})
+	n.NotifyAlert(disk, "FAILED", "Disk SMART Alert", fmt.Sprintf("Disk %s reported SMART failure", disk))
 }
 
 func (n *DynamicNotifier) NotifyRecovered(disk string) {
+	n.NotifyAlert(disk, "RECOVERED", "Disk SMART Recovered", fmt.Sprintf("Disk %s SMART status recovered", disk))
+}
+
+func (n *DynamicNotifier) NotifyAlert(disk, status, title, body string) {
 	if n == nil || n.dispatcher == nil {
-		logx.Warnf("notify: NotifyRecovered ignored dispatcher_not_ready disk=%s", disk)
+		logx.Warnf("notify: NotifyAlert ignored dispatcher_not_ready disk=%s status=%s", disk, status)
 		return
 	}
-	logx.Infof("notify: NotifyRecovered enqueue disk=%s", disk)
+	logx.Infof("notify: NotifyAlert enqueue disk=%s status=%s", disk, status)
 	n.dispatcher.DispatchAsync(context.Background(), Message{
 		Disk:       disk,
-		Status:     "RECOVERED",
-		Title:      "Disk SMART Recovered",
-		Body:       fmt.Sprintf("Disk %s SMART status recovered", disk),
+		Status:     status,
+		Title:      title,
+		Body:       body,
 		OccurredAt: time.Now().UTC(),
 	})
 }
 
-// BuildSenders validates and constructs enabled channel senders.
 func BuildSenders(channels []config.NotifyChannel) ([]Sender, error) {
 	return NewFactory().Build(channels)
 }
 
-// SendTestChannel sends a one-shot verification message to a single channel.
+func ValidateChannels(channels []config.NotifyChannel) error {
+	return NewFactory().ValidateAll(channels)
+}
+
 func SendTestChannel(ch config.NotifyChannel) error {
 	if !ch.Enabled {
 		ch.Enabled = true
 	}
-	logx.Infof("notify: SendTestChannel start id=%s name=%s type=%s enabled=%v", ch.ID, ch.Name, ch.Type, ch.Enabled)
+	logx.Infof("notify: SendTestChannel start id=%q name=%q type=%q enabled=%v", ch.ID, ch.Name, ch.Type, ch.Enabled)
 	senders, err := BuildSenders([]config.NotifyChannel{ch})
 	if err != nil {
-		logx.Warnf("notify: SendTestChannel build failed id=%s type=%s err=%v", ch.ID, ch.Type, err)
-		return err
+		safeErr := sanitizeErrForLog(err)
+		logx.Warnf("notify: SendTestChannel build failed id=%q type=%q err=%s", ch.ID, ch.Type, safeErr)
+		return fmt.Errorf("%s", safeErr)
 	}
 	if len(senders) == 0 {
-		logx.Warnf("notify: SendTestChannel no active sender id=%s name=%s", ch.ID, ch.Name)
+		logx.Warnf("notify: SendTestChannel no active sender id=%q name=%q", ch.ID, ch.Name)
 		return fmt.Errorf("no active sender for channel %q", ch.Name)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	err = senders[0].Send(ctx, Message{
 		Disk:       "test-disk",
@@ -91,9 +89,10 @@ func SendTestChannel(ch config.NotifyChannel) error {
 		OccurredAt: time.Now().UTC(),
 	})
 	if err != nil {
-		logx.Warnf("notify: SendTestChannel failed id=%s type=%s err=%v", ch.ID, ch.Type, err)
-		return err
+		safeErr := sanitizeErrForLog(err)
+		logx.Warnf("notify: SendTestChannel failed id=%q type=%q err=%s", ch.ID, ch.Type, safeErr)
+		return fmt.Errorf("%s", safeErr)
 	}
-	logx.Infof("notify: SendTestChannel done id=%s type=%s", ch.ID, ch.Type)
+	logx.Infof("notify: SendTestChannel done id=%q type=%q", ch.ID, ch.Type)
 	return nil
 }

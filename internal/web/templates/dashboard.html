@@ -4,89 +4,207 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DiskMon - Dashboard</title>
-    <link rel="stylesheet" href="/static/theme.css">
-    <link rel="stylesheet" href="/static/dashboard.css">
+    <script src="{{asset "theme-init.js"}}"></script>
+    <link rel="stylesheet" href="{{asset "theme.css"}}">
+    <link rel="stylesheet" href="{{asset "dashboard.css"}}">
 </head>
 <body>
-<header>
-    <h1>&#x1F5A5; DiskMon</h1>
-    <a href="/logout">Logout</a>
+<header class="topbar">
+    <a class="brand" href="/">
+        <span class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+                <rect x="3" y="4" width="18" height="16" rx="3"></rect>
+                <circle cx="12" cy="11" r="3.5"></circle>
+                <line x1="7" y1="17" x2="10" y2="17"></line>
+                <circle cx="16.5" cy="17" r="0.8"></circle>
+            </svg>
+        </span>
+        <span class="brand-name">DiskMon</span>
+    </a>
+    <div class="topbar-actions">
+        <button type="button" class="topbar-btn" data-theme-toggle aria-pressed="false">
+            <span data-theme-label>Dark</span>
+        </button>
+        <form method="POST" action="/logout" class="logout-form">
+            <button type="submit" class="topbar-btn">Logout</button>
+        </form>
+    </div>
 </header>
-<nav>
-    <a href="/" class="active">Dashboard</a>
-    <a href="/settings">Settings</a>
+
+<nav class="subnav" aria-label="Primary">
+    <a href="/" class="active">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></svg>
+        Dashboard
+    </a>
+    <a href="/settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        Settings
+    </a>
 </nav>
-<div class="container">
+
+<main class="container">
+    <section class="kpi-grid" aria-label="Fleet health summary">
+        <div class="kpi-card">
+            <span class="kpi-label">Total Disks</span>
+            <span class="kpi-value tabular" id="kpi-total">{{.Summary.Total}}</span>
+        </div>
+        <div class="kpi-card kpi-good">
+            <span class="kpi-label">Healthy</span>
+            <span class="kpi-value tabular" id="kpi-healthy">{{.Summary.Healthy}}</span>
+        </div>
+        <div class="kpi-card kpi-warn">
+            <span class="kpi-label">Warning</span>
+            <span class="kpi-value tabular" id="kpi-warning">{{.Summary.Warning}}</span>
+        </div>
+        <div class="kpi-card kpi-unknown">
+            <span class="kpi-label">Unknown</span>
+            <span class="kpi-value tabular" id="kpi-unknown">{{.Summary.Unknown}}</span>
+        </div>
+        <div class="kpi-card kpi-temp">
+            <span class="kpi-label">Peak Temp</span>
+            <span class="kpi-value tabular" id="kpi-max-temp">{{if .Summary.MaxTemp}}{{.Summary.MaxTemp}}{{else}}—{{end}}</span>
+        </div>
+    </section>
+
     <div class="toolbar">
-        <h2>Disk Overview</h2>
-        <div>
-            <button class="btn btn-primary" onclick="collectNow()" id="collect-btn" type="button">Collect Now</button>
-            <span id="status-msg" role="status" aria-live="polite"></span>
+        <div class="toolbar-left">
+            <h2>Disk Overview</h2>
+            <div class="filter-group" id="health-filters" role="group" aria-label="Filter disks by health">
+                <button type="button" class="filter-chip is-active" data-filter="all" aria-pressed="true">All</button>
+                <button type="button" class="filter-chip" data-filter="Good" aria-pressed="false">Healthy</button>
+                <button type="button" class="filter-chip" data-filter="Warning" aria-pressed="false">Warning</button>
+                <button type="button" class="filter-chip" data-filter="Unknown" aria-pressed="false">Unknown</button>
+            </div>
+            <input type="search" id="disk-search" class="search-input" placeholder="Search label, disk, model, serial..." aria-label="Search monitored disks">
+        </div>
+        <div class="toolbar-actions">
+            <span id="sync-meta" class="sync-meta"></span>
+            <span id="status-msg" class="status-msg is-hidden" role="status" aria-live="polite"></span>
+            <button class="btn btn-secondary btn-sm" id="refresh-btn" type="button">Refresh</button>
+            <button class="btn btn-primary btn-sm" id="collect-btn" type="button">Collect Now</button>
         </div>
     </div>
-    {{if .Disks}}
-    <div class="disk-table-wrap">
-    <table class="disk-table">
-        <thead>
-            <tr>
-                <th>Disk</th>
-                <th>Model</th>
-                <th>Capacity</th>
-                <th>Temperature</th>
-                <th>Health</th>
-                <th>SMART Status</th>
-                <th>Last Updated</th>
-                <th>Details</th>
-            </tr>
-        </thead>
-        <tbody>
-        {{range .Disks}}
-        <tr>
-            <td><code>{{.Disk}}</code></td>
-            <td>{{if .Model}}{{.Model}}{{else}}<span style="color:#aaa">&#x2014;</span>{{end}}</td>
-            <td>{{if .Capacity}}{{.Capacity}}{{else}}<span style="color:#aaa">&#x2014;</span>{{end}}</td>
-            <td>{{if .Temperature}}{{.Temperature}}{{else}}<span style="color:#aaa">&#x2014;</span>{{end}}</td>
-            <td>
-                {{if eq .Health "Good"}}<span class="badge badge-good">Good</span>
-                {{else if eq .Health "Warning"}}<span class="badge badge-warn">Warning</span>
-                {{else}}<span class="badge badge-unknown">Unknown</span>{{end}}
-            </td>
-            <td>{{if .SmartStatus}}{{.SmartStatus}}{{else}}<span style="color:#aaa">&#x2014;</span>{{end}}</td>
-            <td>{{if .LastUpdated}}<span title="{{.LastUpdated}}">{{.LastUpdated}}</span>{{else}}<span style="color:#aaa">Never</span>{{end}}</td>
-            <td><button class="btn btn-sm btn-primary" onclick="showDetails('{{.Disk}}')">Details</button></td>
-        </tr>
-        {{end}}
-        </tbody>
-    </table>
-    </div>
-    {{else}}
-    <div class="empty">
-        <p>No disks monitored yet. Go to <a href="/settings">Settings</a> to configure disks or click "Collect Now".</p>
-    </div>
-    {{end}}
-</div>
 
-<!-- ======== Details Modal ======== -->
-<div id="details-modal" class="modal-overlay" style="display:none" onclick="overlayClick(event)" role="dialog" aria-modal="true" aria-labelledby="details-modal-title">
-    <div class="modal-panel" onclick="event.stopPropagation()" tabindex="-1" id="details-modal-panel">
+    <div class="disk-table-wrap{{if not .Disks}} is-hidden{{end}}" id="disk-table-wrap">
+        <table class="disk-table">
+            <thead>
+                <tr>
+                    <th>Disk</th>
+                    <th>Model</th>
+                    <th>Capacity</th>
+                    <th>Temperature</th>
+                    <th>Power-On</th>
+                    <th>Health</th>
+                    <th>SMART Status</th>
+                    <th>Last Updated</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody id="disk-tbody">
+            {{range .Disks}}
+            <tr data-health="{{.Health}}" data-search="{{.Label}} {{.Key}} {{.Disk}} {{.Model}} {{.SerialNumber}} {{.Protocol}} {{.Type}}">
+                <td>
+                    {{if .Label}}<div class="disk-label-badge">{{.Label}}</div>{{end}}
+                    <div><code class="code-pill">{{.Disk}}</code></div>
+                    {{if or .Type .PowerMode}}<span class="disk-cell-sub mono">{{if .Type}}-d {{.Type}}{{end}}{{if and .Type .PowerMode}} · {{end}}{{if .PowerMode}}-n {{.PowerMode}}{{end}}</span>{{end}}
+                    {{if .LastError}}<span class="disk-err-tag" title="{{.LastError}}">{{.LastError}}</span>{{end}}
+                </td>
+                <td>
+                    {{if .Model}}
+                    <span class="model-primary">{{.Model}}</span>
+                    {{if or .Protocol .SerialNumber}}<span class="disk-cell-sub mono">{{.Protocol}}{{if and .Protocol .SerialNumber}} · {{end}}{{.SerialNumber}}</span>{{end}}
+                    {{else}}
+                    <span class="text-muted">—</span>
+                    {{end}}
+                </td>
+                <td class="tabular">{{if .Capacity}}{{.Capacity}}{{else}}<span class="text-muted">—</span>{{end}}</td>
+                <td class="tabular">
+                    {{if .Temperature}}
+                    <div class="temp-cell">
+                        <span class="temp-pill temp-{{if .TempLevel}}{{.TempLevel}}{{else}}cool{{end}}">{{.Temperature}}</span>
+                    </div>
+                    {{else}}
+                    <span class="text-muted">—</span>
+                    {{end}}
+                </td>
+                <td class="tabular">{{if .PowerOnDisplay}}{{.PowerOnDisplay}}{{else}}<span class="text-muted">—</span>{{end}}</td>
+                <td>
+                    {{if eq .Health "Good"}}<span class="badge badge-good">Good</span>
+                    {{else if eq .Health "Warning"}}<span class="badge badge-warn">Warning</span>
+                    {{else}}<span class="badge badge-unknown">Unknown</span>{{end}}
+                    {{if .Standby}}<span class="badge badge-standby">Standby</span>{{end}}
+                </td>
+                <td class="mono">{{if .SmartStatus}}{{.SmartStatus}}{{else}}<span class="text-muted">—</span>{{end}}</td>
+                <td>
+                    {{if .LastUpdated}}
+                    <span class="js-rel-time tabular" data-iso="{{.LastUpdated}}" title="{{.LastUpdated}}">{{.LastUpdated}}</span>
+                    {{else}}
+                    <span class="text-muted">Never</span>
+                    {{end}}
+                </td>
+                <td>
+                    <button type="button" class="btn btn-sm btn-primary" data-action="details" data-disk="{{.Key}}" data-label="{{.Label}}">Details</button>
+                </td>
+            </tr>
+            {{end}}
+            </tbody>
+        </table>
+    </div>
+
+    <div class="empty-state{{if .Disks}} is-hidden{{end}}" id="empty-state">
+        <h3>No disks configured</h3>
+        <p>Go to <a href="/settings">Settings</a> to scan or add monitored devices, then click Collect Now.</p>
+    </div>
+
+    <div class="empty-state is-hidden" id="filter-empty-state">
+        <h3>No matching disks</h3>
+        <p>Adjust your search keyword or health filter to view monitored devices.</p>
+    </div>
+
+    <section class="alerts-card" aria-label="Recent alert events">
+        <div class="alerts-header">
+            <h3>Recent Alerts</h3>
+            <button type="button" class="btn btn-secondary btn-sm" id="alerts-refresh-btn">Refresh Alerts</button>
+        </div>
+        <div class="alerts-list" id="alerts-list">
+            <div class="text-muted">Loading recent alerts…</div>
+        </div>
+    </section>
+</main>
+
+<div id="details-modal" class="modal-overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="details-modal-title">
+    <div class="modal-panel" tabindex="-1" id="details-modal-panel">
         <div class="modal-header">
-            <span class="modal-header-title" id="details-modal-title">Details: <span id="modal-disk-name" class="modal-header-disk"></span></span>
-            <button class="modal-btn" onclick="toggleRawView()" id="btn-raw-toggle" type="button">Raw JSON</button>
-            <button class="modal-btn modal-btn-close" onclick="closeDetails()" type="button">&#x2715;</button>
+            <span class="modal-header-title" id="details-modal-title">
+                SMART Details <span id="modal-disk-name" class="modal-header-disk"></span>
+            </span>
+            <button class="modal-btn" id="btn-download-json" type="button">Download JSON</button>
+            <button class="modal-btn" id="btn-copy-json" type="button">Copy JSON</button>
+            <button class="modal-btn" id="btn-raw-toggle" type="button">Raw JSON</button>
+            <button class="modal-btn modal-btn-close" id="btn-modal-close" type="button" aria-label="Close details">&#x2715;</button>
         </div>
         <div class="history-nav">
-            <button class="hist-btn" id="hist-prev" onclick="navHistory(-1)" disabled type="button">&#x276E; Prev</button>
-            <select id="hist-select" onchange="selectHistory()" aria-label="Record history"></select>
-            <button class="hist-btn" id="hist-next" onclick="navHistory(1)" disabled type="button">Next &#x276F;</button>
-            <span class="history-count" id="hist-count"></span>
+            <div class="history-controls">
+                <button class="hist-btn" id="hist-prev" disabled type="button">&#x276E; Prev</button>
+                <select id="hist-select" aria-label="Record history"></select>
+                <button class="hist-btn" id="hist-next" disabled type="button">Next &#x276F;</button>
+                <span class="history-count tabular" id="hist-count"></span>
+            </div>
+            <div class="detail-tools" id="detail-tools">
+                <input type="search" class="detail-search" id="detail-search" placeholder="Filter attributes..." aria-label="Filter SMART fields">
+                <button type="button" class="hist-btn" data-selftest="short">Short Test</button>
+                <button type="button" class="hist-btn" data-selftest="long">Long Test</button>
+            </div>
         </div>
+        <div id="selftest-banner" class="selftest-banner is-hidden" role="status" aria-live="polite"></div>
         <div class="modal-body" id="modal-body">
-            <div id="details-trend" style="display:none"></div>
+            <div id="details-trend" class="is-hidden"></div>
             <div id="details-content"><div class="loading">Loading&#x2026;</div></div>
         </div>
     </div>
 </div>
 
-    <script src="/static/dashboard.js" defer></script>
+<script src="{{asset "common.js"}}" defer></script>
+<script src="{{asset "dashboard.js"}}" defer></script>
 </body>
 </html>

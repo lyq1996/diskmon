@@ -1,24 +1,41 @@
 host: 0.0.0.0
-port: 18080
+port: 8080
 interval: 3600
+db_path: data/diskmon.db
+retention_count: 500
+trusted_proxies: []
+auth:
+  username: admin
+  password_hash: ""
+logging:
+  level: info
+  path: data/diskmon.log
+metrics:
+  enabled: true
+  public: false
+  token: ""
+alerts:
+  temp_warn_c: 48
+  temp_crit_c: 55
+  nvme_temp_warn_c: 65
+  nvme_temp_crit_c: 75
+  nvme_wear_warn_pct: 85
+  alert_on_attr_increase: true
+  alert_on_collect_fail: true
+  collect_fail_threshold: 3
+  cooldown_minutes: 60
 smart_report:
   enabled: false
-  mode: interval # interval | cron
+  mode: interval
   interval: 86400
-  cron_expr: "0 9 * * *" # effective when mode=cron
+  cron_expr: "0 9 * * *"
   include_healthy: true
   send_on_startup: false
 disks:
   - path: /dev/sdb
     type: sat
-db_path: data/diskmon.db
-auth:
-    username: admin
-    password_hash: $2a$10$zOsiOeSVAeiX6nNisZLtDeKCrMw.9/rwWceHgpm0AMZo6KjYVF3t.
-retention_count: 500
-logging:
-  level: info # debug | info | warn | error
-  path: /tmp/diskmon.log
+    label: Bay 1
+    power_mode: ""
 notify:
   channels:
     - id: default-webhook

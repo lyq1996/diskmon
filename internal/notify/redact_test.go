@@ -51,3 +51,13 @@ func TestSanitizedError_ReturnsRedactedMessage(t *testing.T) {
 		t.Fatalf("expected token to be masked, got: %s", safe.Error())
 	}
 }
+
+func TestSanitizeTextForLog_MalformedURLNoRecursionAndHookRedaction(t *testing.T) {
+	malformed := "bad url http://%zz and https://open.feishu.cn/open-apis/bot/v2/hook/secret-hook-123#access_token=frag999\npassword_hash: $2a$10$secret"
+	safe := SanitizeTextForLog(malformed)
+	for _, leaked := range []string{"secret-hook-123", "frag999", "$2a$10$secret"} {
+		if strings.Contains(safe, leaked) {
+			t.Fatalf("expected %q to be redacted, got: %s", leaked, safe)
+		}
+	}
+}

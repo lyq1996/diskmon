@@ -46,6 +46,24 @@ func (f *fakeDispatcher) DispatchAsync(_ context.Context, msg notify.Message) {
 	f.ch <- msg
 }
 
+type fakeSyncDispatcher struct {
+	summary notify.DispatchSummary
+	done    chan notify.Message
+}
+
+func (f *fakeSyncDispatcher) DispatchAsync(_ context.Context, msg notify.Message) {
+	if f.done != nil {
+		f.done <- msg
+	}
+}
+
+func (f *fakeSyncDispatcher) DispatchSync(_ context.Context, msg notify.Message) notify.DispatchSummary {
+	if f.done != nil {
+		f.done <- msg
+	}
+	return f.summary
+}
+
 func TestSchedulerSendNow_DispatchesMessage(t *testing.T) {
 	cfg := &fakeConfigReader{
 		report: config.SmartReportConfig{
@@ -55,7 +73,7 @@ func TestSchedulerSendNow_DispatchesMessage(t *testing.T) {
 			IncludeHealthy: true,
 			SendOnStartup:  false,
 		},
-		disks: []config.DiskEntry{{Path: "/dev/sda"}},
+		disks: []config.DiskEntry{{Path: "/dev/sda", Label: "Bay 1"}},
 	}
 	store := &fakeSmartStore{records: map[string]*db.SmartRecord{
 		"/dev/sda": {
@@ -79,8 +97,15 @@ func TestSchedulerSendNow_DispatchesMessage(t *testing.T) {
 		if msg.Status != "REPORT_OK" {
 			t.Fatalf("expected REPORT_OK, got %s", msg.Status)
 		}
-		if msg.Title != "DiskMon SMART Report" {
-			t.Fatalf("unexpected title: %s", msg.Title)
+		if !strings.Contains(msg.Body, "Bay 1") {
+			t.Fatalf("expected label in report body, got %s", msg.Body)
+		}
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			if s.GetStatus().LastStatus == ReportStatusSent {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		status := s.GetStatus()
 		if status.LastStatus != ReportStatusSent {
@@ -89,6 +114,64 @@ func TestSchedulerSendNow_DispatchesMessage(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatalf("timeout waiting for dispatched report")
 	}
+}
+
+func TestSchedulerSyncDispatcher_AccurateStatusMapping(t *testing.T) {
+	cfg := &fakeConfigReader{
+		report: config.SmartReportConfig{
+			Enabled:        true,
+			Mode:           config.SmartReportModeCron,
+			CronExpr:       "0 9 * * *",
+			Interval:       3600,
+			IncludeHealthy: true,
+		},
+		disks: []config.DiskEntry{{Path: "/dev/sda"}},
+	}
+	store := &fakeSmartStore{records: map[string]*db.SmartRecord{
+		"/dev/sda": {
+			Disk:        "/dev/sda",
+			CollectedAt: time.Now().UTC(),
+			RawJSON:     `{"smart_status":{"passed":true}}`,
+		},
+	}}
+
+	t.Run("skipped when no active channels", func(t *testing.T) {
+		disp := &fakeSyncDispatcher{summary: notify.DispatchSummary{ActiveSenders: 0}, done: make(chan notify.Message, 1)}
+		s := NewScheduler(cfg, store, disp)
+		s.sendReport("manual", cfg.report)
+		st := s.GetStatus()
+		if st.LastStatus != ReportStatusSkipped {
+			t.Fatalf("expected skipped, got %s", st.LastStatus)
+		}
+	})
+
+	t.Run("failed when all channels fail", func(t *testing.T) {
+		disp := &fakeSyncDispatcher{
+			summary: notify.DispatchSummary{ActiveSenders: 1, Failed: 1, Errors: []string{"hook: 500"}},
+			done:    make(chan notify.Message, 1),
+		}
+		s := NewScheduler(cfg, store, disp)
+		s.sendReport("manual", cfg.report)
+		st := s.GetStatus()
+		if st.LastStatus != ReportStatusFailed || !strings.Contains(st.LastError, "hook: 500") {
+			t.Fatalf("expected failed status with error, got %+v", st)
+		}
+	})
+
+	t.Run("cron sets next run timestamp", func(t *testing.T) {
+		disp := &fakeSyncDispatcher{summary: notify.DispatchSummary{ActiveSenders: 1, Succeeded: 1}}
+		s := NewScheduler(cfg, store, disp)
+		s.Start()
+		defer s.Stop()
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			if !s.GetStatus().NextRunAt.IsZero() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("expected NextRunAt to be populated for active cron schedule")
+	})
 }
 
 func TestBuildMessage_ExcludeHealthyOmitsPassedDetails(t *testing.T) {
@@ -143,9 +226,41 @@ func TestSchedulerInvalidCronExpression_MarksFailed(t *testing.T) {
 	s.Start()
 	defer s.Stop()
 
-	time.Sleep(80 * time.Millisecond)
-	status := s.GetStatus()
-	if status.LastStatus != ReportStatusFailed {
-		t.Fatalf("expected failed status, got %s", status.LastStatus)
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if s.GetStatus().LastStatus == ReportStatusFailed {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("expected failed status, got %s", s.GetStatus().LastStatus)
+}
+
+func TestSchedulerReconfigureAndStop_NoDoubleClosePanic(t *testing.T) {
+	cfg := &fakeConfigReader{
+		report: config.SmartReportConfig{
+			Enabled:        true,
+			Mode:           config.SmartReportModeInterval,
+			Interval:       3600,
+			IncludeHealthy: true,
+		},
+		disks: []config.DiskEntry{{Path: "/dev/sda"}},
+	}
+	s := NewScheduler(cfg, &fakeSmartStore{records: map[string]*db.SmartRecord{}}, &fakeDispatcher{ch: make(chan notify.Message, 2)})
+	s.Start()
+	s.Reconfigure()
+	time.Sleep(50 * time.Millisecond)
+	s.Stop()
+}
+
+func TestValidateCronExpr_RejectsTooFrequentSchedules(t *testing.T) {
+	if err := ValidateCronExpr("@every 1s"); err == nil {
+		t.Fatalf("expected @every 1s to be rejected")
+	}
+	if err := ValidateCronExpr("* * * * *"); err == nil {
+		t.Fatalf("expected every-minute cron to be rejected")
+	}
+	if err := ValidateCronExpr("0 9 * * *"); err != nil {
+		t.Fatalf("expected daily cron to pass, got %v", err)
 	}
 }

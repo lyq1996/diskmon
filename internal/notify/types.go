@@ -23,3 +23,10 @@ type Observer interface {
 	OnDispatchStart(sender Sender, msg Message)
 	OnDispatchDone(sender Sender, msg Message, err error, elapsed time.Duration)
 }
+
+type DispatchSummary struct {
+	ActiveSenders int
+	Succeeded     int
+	Failed        int
+	Errors        []string
+}

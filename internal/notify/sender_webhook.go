@@ -14,12 +14,16 @@ import (
 	"github.com/lyq1996/diskmon/internal/logx"
 )
 
-var webhookClient = &http.Client{Timeout: 10 * time.Second}
+const webhookRetryBackoff = 300 * time.Millisecond
+
+var webhookClient = newNoRedirectHTTPClient(10 * time.Second)
 
 type webhookSender struct {
-	id   string
-	name string
-	url  string
+	id         string
+	name       string
+	url        string
+	httpClient *http.Client
+	backoff    time.Duration
 }
 
 func buildWebhookSender(ch config.NotifyChannel) (Sender, error) {
@@ -28,7 +32,13 @@ func buildWebhookSender(ch config.NotifyChannel) (Sender, error) {
 		return nil, err
 	}
 	id, name := channelIdentity(ch, "webhook")
-	return &webhookSender{id: id, name: name, url: u}, nil
+	return &webhookSender{
+		id:         id,
+		name:       name,
+		url:        u,
+		httpClient: webhookClient,
+		backoff:    webhookRetryBackoff,
+	}, nil
 }
 
 func (s *webhookSender) ChannelID() string   { return s.id }
@@ -52,9 +62,29 @@ func (s *webhookSender) Send(ctx context.Context, msg Message) error {
 		logx.Errorf("notify: webhook marshal payload failed channel_id=%s err=%v", s.id, err)
 		return err
 	}
+
+	client := s.httpClient
+	if client == nil {
+		client = webhookClient
+	}
+
 	var lastErr error
 	logx.Infof("notify: webhook send start channel_id=%s url=%s status=%s disk=%s payload_bytes=%d", s.id, sanitizeURLForLog(s.url), msg.Status, msg.Disk, len(body))
 	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			if ctx.Err() != nil {
+				return sanitizedError(ctx.Err())
+			}
+			if s.backoff > 0 {
+				timer := time.NewTimer(s.backoff)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return sanitizedError(ctx.Err())
+				case <-timer.C:
+				}
+			}
+		}
 		logx.Debugf("notify: webhook attempt channel_id=%s attempt=%d", s.id, attempt+1)
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(body))
 		if err != nil {
@@ -62,24 +92,25 @@ func (s *webhookSender) Send(ctx context.Context, msg Message) error {
 			return sanitizedError(err)
 		}
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := webhookClient.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			logx.Warnf("notify: webhook attempt failed channel_id=%s attempt=%d err=%s", s.id, attempt+1, sanitizeErrForLog(err))
 			lastErr = sanitizedError(err)
+			if ctx.Err() != nil {
+				return lastErr
+			}
 			continue
 		}
-		if resp != nil {
-			bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-			resp.Body.Close()
-			logx.Debugf("notify: webhook response channel_id=%s attempt=%d status_code=%d body=%q", s.id, attempt+1, resp.StatusCode, string(bodyBytes))
-			if resp.StatusCode >= 500 {
-				lastErr = fmt.Errorf("webhook returned status %d", resp.StatusCode)
-				continue
-			}
-			if resp.StatusCode >= 400 {
-				logx.Warnf("notify: webhook response non-retryable channel_id=%s attempt=%d status_code=%d", s.id, attempt+1, resp.StatusCode)
-				return fmt.Errorf("webhook returned status %d", resp.StatusCode)
-			}
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, maxNotifyRespBytes))
+		_ = resp.Body.Close()
+		logx.Debugf("notify: webhook response channel_id=%s attempt=%d status_code=%d body=%q", s.id, attempt+1, resp.StatusCode, sanitizeTextForLog(string(bodyBytes)))
+		if resp.StatusCode >= 500 {
+			lastErr = fmt.Errorf("webhook returned status %d", resp.StatusCode)
+			continue
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			logx.Warnf("notify: webhook response non-retryable channel_id=%s attempt=%d status_code=%d", s.id, attempt+1, resp.StatusCode)
+			return fmt.Errorf("webhook returned status %d", resp.StatusCode)
 		}
 		logx.Infof("notify: webhook send ok channel_id=%s attempts=%d", s.id, attempt+1)
 		return nil
